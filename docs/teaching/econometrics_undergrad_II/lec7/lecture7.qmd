@@ -44,7 +44,7 @@ options(scipen = 8)
 
 第6回では、母集団の好みの分布と本人の選択履歴を組み合わせ、「この人が苦味好きである確率」「中間のタイプである確率」「甘味好きである確率」を求めた。本人のタイプを一つに断定せず、分布として残すところまでが前回だった。今回は、**その分布が分かると、企業は何を判断できるのか**を考える。
 
-同じコーヒー店の担当者が、Aのクーポンを誰に送るか、今後半年の顧客価値はいくらか、Aの味と価格をどう変えるか、を検討している。三つとも、個人が各商品を選ぶ確率を利益に結びつける問題である。ターゲティングと顧客価値は同じ購買履歴・同じ推定結果を使う。最後のコンジョイントでは、選択履歴を調査によって新たに作り、同じ推定と予測の考え方を使う。
+同じコーヒー店の担当者が、Aのクーポンを誰に送るか、新規客を呼ぶための広告費をどこに使うか、Aの味と価格をどう変えるか、を検討している。三つとも、個人が各商品を選ぶ確率を利益に結びつける問題である。ターゲティングと顧客価値は同じ購買履歴・同じ推定結果を使う。最後のコンジョイントでは、選択履歴を調査によって新たに作り、同じ推定と予測の考え方を使う。
 
 第6回のファイルや保存済みの推定値は読み込まない。同じモデルをこのノート内で再現し、必要なデータを生成して推定する。主題を意思決定に絞るため、タイプの位置と共通の効用係数は既知とし、母集団のタイプ割合を推定する。第6回後半のように、それらも未知として推定する拡張は可能である。
 
@@ -208,45 +208,50 @@ $$
 
 ### 2.1 買いそうな人と、配ると利益が増える人
 
-次の一回の機会について、Aの50円引きクーポンを配るかを決める。通常価格はA・Bとも300円、原価はAが50円、Bが100円、配布費は購入しなくても2円とする。A・Bはどちらも自社商品である。
+次回のキャンペーンでは、苦いコーヒーAの店頭価格は500円、甘いコーヒーBは300円である。店は会員向けの郵送物に、Aを300円で買えるクーポンを同封できる。印刷・封入に1通30円かかり、この費用は相手が買わなくても発生する。A・Bはともに自社商品で、原価はAが50円、Bが100円だ。**誰に200円引き券を送れば、店の利益が増えるだろうか。**
 
 | 施策 $a$ | Aの価格 | Bの価格 | Aの粗利 | Bの粗利 | 配布費 |
 |---|---:|---:|---:|---:|---:|
-| 非配布 0 | 300円 | 300円 | 250円 | 200円 | 0円 |
-| Aクーポン 1 | 250円 | 300円 | 200円 | 200円 | 2円 |
+| 非配布 0 | 500円 | 300円 | 450円 | 200円 | 0円 |
+| Aクーポン 1 | 300円 | 300円 | 250円 | 200円 | 30円 |
 
 価格の変化は、買わなかった人の購入を増やすかもしれない。一方、もともとAを買う人への値引きや、BからAへの乗り換えも起こる。Aの購入確率の上昇だけで採否を決めず、**自社のA・Bを合わせた利益**を比較する。
 
 タイプ $k$ のもとでの施策 $a$ の期待利益を
 
 $$
-r_k(a)=\sum_{j=A,B}100\{p_j(a)-c_j\}P_j(\vartheta_k;p(a),x)-2a
+r_k(a)=\sum_{j=A,B}100\{p_j(a)-c_j\}P_j(\vartheta_k;p(a),x)-30a
 $$
 
 とする。$c_A=0.5,c_B=1$ は100円単位の原価で、式全体は円になる。クーポンはその一回の価格だけを変え、注意を引く効果、好みの変化、将来への持越しはないと仮定する。
 
 ```{r}
 cost <- c(.5, 1)
-p1_type <- choice_prob(theta_grid, 2.5, 3)
-r0_type <- drop(p0_type[, 2:3] %*% (100 * (c(3, 3) - cost)))
-r1_type <- drop(p1_type[, 2:3] %*% (100 * (c(2.5, 3) - cost))) - 2
-gain_type <- r1_type - r0_type
-type_profit <- data.frame(type = type_names, base = r0_type,
-                          coupon = r1_type, gain = gain_type)
+campaign_price <- c(5, 3)
+coupon_discount <- 2
+send_cost <- 30
+coupon_price <- campaign_price - c(coupon_discount, 0)
+campaign_p0 <- choice_prob(theta_grid, campaign_price[1], campaign_price[2])
+campaign_p1 <- choice_prob(theta_grid, coupon_price[1], coupon_price[2])
+campaign_base_type <- drop(campaign_p0[, 2:3] %*% (100 * (campaign_price - cost)))
+campaign_coupon_type <- drop(campaign_p1[, 2:3] %*% (100 * (coupon_price - cost))) - send_cost
+gain_type <- campaign_coupon_type - campaign_base_type
+type_profit <- data.frame(type = type_names, pA0_pct = 100 * campaign_p0[, 2],
+  pA1_pct = 100 * campaign_p1[, 2], base = campaign_base_type, coupon = campaign_coupon_type,
+  gain = gain_type)
 knitr::kable(type_profit, digits = 2,
-  col.names = c("タイプ", "非配布の期待利益", "配布の期待利益", "増分（円）"))
+  col.names = c("タイプ", "A購入率・非配布（%）", "A購入率・配布（%）",
+                "非配布の期待利益", "配布の期待利益", "増分（円）"))
 ```
 
-苦味好きは非配布でもAを選びやすいため、値引きで失う利益が大きい。中間タイプは、この価格と費用ではクーポンによる増分が正になる。甘味好きにAの値引きをしても反応は小さい。**価格感応度 $\alpha$ が全員同じでも、出発点の選択確率が違えば施策への反応は異なる。** これは今回の設定での結果であり、費用や価格を変えれば配るべき相手も変わる。
+苦味好きでも、Aが500円なら購入確率は約11%にとどまる。クーポンで300円になると約49%まで上がり、値引きと封入費を引いても、店の期待利益は一人当たり約37円増える。甘味好きのA購入確率は値引き後も約2%なので、30円をかけて送ると約28円の損になる。**同じクーポンでも、誰に送るかで利益の符号が変わる。**
 
 ```{r}
-#| fig-cap: "タイプ別の非配布利益とクーポン増分。縦軸の尺度はパネルごとに異なる。"
-type_profit_plot <- rbind(
-  data.frame(type = type_names, measure = "非配布の期待利益", value = r0_type),
-  data.frame(type = type_names, measure = "クーポンによる増分", value = gain_type))
-ggplot(type_profit_plot, aes(type, value)) + geom_col(fill = "#4477aa") +
-  geom_hline(yintercept = 0, linetype = 2) +
-  facet_wrap(~measure, scales = "free_y") + labs(x = NULL, y = "円／機会")
+#| fig-cap: "クーポンを送ったときの、非配布に対する期待利益の増減。配布費30円を含む。"
+ggplot(type_profit, aes(type, gain)) +
+  geom_col(fill = "#4477aa", width = .6) +
+  geom_hline(yintercept = 0) +
+  labs(x = NULL, y = "配布による利益の増減（円／人）")
 ```
 
 ### 2.2 タイプを知らなくても、利益を平均できる
@@ -262,17 +267,19 @@ $$
 予算制約や他人への影響がなければ、$\widehat\Delta_i>0$ の人に配る。一番確率が高いタイプを選んで決める必要はない。配布・非配布の両方で、**施策前の同じ重み**を使う。クーポン後の購入でタイプを更新してから、過去の配布を正当化してはいけない。
 
 ```{r}
-base_profit <- drop(w %*% r0_type)
+campaign_base <- drop(w %*% campaign_base_type)
 gain <- drop(w %*% gain_type)
 decision <- as.integer(gain > 0)
 target_examples <- data.frame(history = names(example_y),
-  base = drop(w_example %*% r0_type), gain = drop(w_example %*% gain_type))
+  base = drop(w_example %*% campaign_base_type), gain = drop(w_example %*% gain_type))
 target_examples$send <- target_examples$gain > 0
 knitr::kable(target_examples, digits = 2,
   col.names = c("履歴", "非配布の予測利益", "クーポンの予測増分", "配布する"))
 ```
 
-この計算が施策の効果を表すには、価格への反応を表すモデルが変更後にも成り立つ必要がある。今回は価格係数を既知としており、価格も無作為化したシミュレーションなので、その仮定を置ける。現実には、価格内生性を解決して係数を推定し、クーポンが実質価格以外にも効くかを確かめる必要がある。**タイプを詳しく推測できることだけで、施策の因果効果が分かるわけではない。**
+過去6回すべてBを買った人は、クーポンなしでも店に約101円の期待利益をもたらす。ところがAの値引き券を送ると、期待利益はさらに増えるどころか約28円減る。反対に、6回すべてAを買った人は、非配布時の期待利益は約60円でも、送ることで約37円増える。配布先を選ぶときに使うのは、この「送ることで増える分」だ。
+
+施策前の履歴で観測した価格は250〜350円なので、Aが500円のときの購入確率はモデルによる外挿である。ここでは価格係数を既知とし、クーポンは実際の支払価格だけを変えると仮定した。この仮定で選んだ配布先に、本当に送る価値があるかを次の実験で確かめる。
 
 ::: {.callout-tip}
 ## 研究コラム：Rossi・McCulloch・Allenby — 購買履歴にはいくらの価値があるか
@@ -282,64 +289,82 @@ knitr::kable(target_examples, digits = 2,
 
 ### 2.3 固定した配布ルールを、別の実験で評価する
 
-予測から作ったルールが実際に利益を増やすか、独立した将来の購買機会で確認する。6000人の施策前履歴から上のルールを固定した後、確率 $e=1/2$ でクーポンを無作為に配る。実験の配布 $D_i$ と、採用を検討するルール $d(H_i)$ は別物である。
+店が知りたいのは、**購買履歴を使って配布先を選ぶと、誰にも送らない場合や全員に送る場合より、いくら儲かるか**である。第2.2節のルールを6,000人の施策前履歴に当てはめて、送る候補を先に決めておく。利益水準だけで選ぶ方法とも比べるため、クーポンがないときの予測利益が高い順に同じ人数を選んだ名簿も作る。
 
-観測利益は、選択が $Y_i$ なら
+実験では、どちらの名簿に載っているかにかかわらず、各人に確率 $e=1/2$ でクーポンを送る。すると**配布候補の中にも、実際に受け取った人と受け取らなかった人がいる**。この二組の利益を比べれば、候補に送る効果を測れる。ルールが送らない人は一律非配布でも送らないので、その人の利益差はゼロと数える。したがって、以下の「一人当たり」は配布候補だけでなく、6,000人全員についての平均である。
+
+::: {.callout-note collapse="true"}
+## 計算式：実験の配布からルールの利益を測る
+
+実験での配布を $D_i$、実際の選択を $Y_i$ とすると、観測利益（円）は
 
 $$
-R_i=100\{p_A(D_i)-c_A\}\mathbf1\{Y_i=A\}
-+100(p_B-c_B)\mathbf1\{Y_i=B\}-2D_i
+R_i=(450-200D_i)\mathbf1\{Y_i=A\}+200\mathbf1\{Y_i=B\}-30D_i
 $$
 
-となる。計量Iの潜在アウトカムでいえば、同じ人の $R_i(1)$ と $R_i(0)$ の片方しか観測していない。無作為割付を使うと、ルール $d$ の一律非配布に対する平均増分を
+である。計量Iの潜在アウトカムでいえば、同じ顧客の $R_i(1)$ と $R_i(0)$ は片方しか観測できない。配布・非配布がともに確率1/2で観測されるので、各側の観測利益をその確率で割って差を取る。施策前に固定したルール $d$ が送る人だけ、その差を足すと、一律非配布に対する平均増分の逆確率重み付け（IPW）推定量になる。
 
 $$
 \widehat G(d)=\frac1n\sum_i Z_i(d),\qquad
 Z_i(d)=d(H_i)\left\{\frac{D_iR_i}{e}
--\frac{(1-D_i)R_i}{1-e}\right\}
+-\frac{(1-D_i)R_i}{1-e}\right\}.
 $$
 
-で推定できる。これが逆確率重み付け（IPW）である。標準誤差には $\operatorname{sd}(Z_i(d))/\sqrt n$ を使う。利益の単位は配布された人一人当たりではなく、**対象顧客全員一人当たり**だ。
+標準誤差は $\operatorname{sd}(Z_i(d))/\sqrt n$ である。同じ実験で二つのルール $d,d'$ を直接比べるときは、一人ずつ $Z_i(d)-Z_i(d')$ を作り、その平均と標準誤差を計算する。両ルールの配り方が一致する人の項はゼロになる。
+:::
 
 ```{r}
-set.seed(20260703)
 n_customer <- nrow(w)
-D <- rbinom(n_customer, 1, .5)
-p_exp <- choice_prob(theta_grid[customers$type], 3 - .5 * D, 3)
-y_exp <- draw_choice(p_exp)
-R <- (250 - 50 * D) * (y_exp == 1) + 200 * (y_exp == 2) - 2 * D
-# 高価値顧客への配布は、比較のため人数をモデルのルールにそろえる
-n_send <- sum(decision)
 high_value <- integer(n_customer)
-high_value[head(order(-base_profit), n_send)] <- 1
-rules <- list("非配布" = rep(0, n_customer), "全員" = rep(1, n_customer),
-              "高価値から同人数" = high_value, "増分が正" = decision)
-policy_table <- do.call(rbind, lapply(names(rules), function(nm) {
-  rule <- rules[[nm]]
-  z <- rule * (D * R / .5 - (1 - D) * R / .5)
-  data.frame(rule = nm, send_rate = mean(rule), estimate = mean(z),
-    se = sd(z) / sqrt(n_customer),
-    truth = mean(rule * gain_type[customers$type]))
-}))
-knitr::kable(policy_table, digits = 3,
-  col.names = c("ルール", "配布割合", "実験での増分推定（円）", "標準誤差",
-                "評価顧客での真の期待増分"))
+high_value[head(order(-campaign_base), sum(decision))] <- 1
+rules <- list("非配布" = rep(0, n_customer), "全員に配布" = rep(1, n_customer),
+              "高価値順" = high_value, "予測増分が正" = decision)
+
+set.seed(20260703)
+D <- rbinom(n_customer, 1, .5)
+price_A <- campaign_price[1] - coupon_discount * D
+p_exp <- choice_prob(theta_grid[customers$type], price_A, campaign_price[2])
+y_exp <- draw_choice(p_exp)
+R <- 100 * (price_A - cost[1]) * (y_exp == 1) +
+     100 * (campaign_price[2] - cost[2]) * (y_exp == 2) - send_cost * D
+
+ipw <- D * R / .5 - (1 - D) * R / .5
+scores <- sapply(rules, function(rule) rule * ipw)
+policy_table <- data.frame(
+  rule = factor(names(rules), levels = names(rules)),
+  send_pct = 100 * sapply(rules, mean), estimate = colMeans(scores),
+  se = apply(scores, 2, sd) / sqrt(n_customer),
+  truth = sapply(rules, function(rule) mean(rule * gain_type[customers$type])))
+knitr::kable(policy_table, digits = 2, row.names = FALSE,
+  col.names = c("配布ルール", "配布割合（%）", "実験での増分（円）",
+                "標準誤差", "真の期待増分（円）"))
 ```
 
 ```{r}
-#| fig-cap: "固定したルールの実験評価と近似95%信頼区間。×は生成モデルからの比較基準。"
-policy_table$rule <- factor(policy_table$rule, levels = names(rules))
+#| fig-cap: "各ルールを採用したとき、誰にも配らない場合より利益が何円増えるか。点は実験での推定値、縦線は95%信頼区間。"
 ggplot(policy_table, aes(rule, estimate)) +
   geom_hline(yintercept = 0, linetype = 2) +
   geom_errorbar(aes(ymin = estimate - 1.96 * se, ymax = estimate + 1.96 * se), width = .12) +
-  geom_point(size = 2.5, color = "#4477aa") +
-  geom_point(aes(y = truth), shape = 4, size = 3) +
+  geom_point(size = 3, color = "#4477aa") +
   labs(x = NULL, y = "一律非配布からの増分（円／対象顧客）")
 ```
 
-真のタイプは、データ生成と最後の答え合わせだけに使った。配布ルールは、観測された過去の選択と学習用標本の推定結果だけから作っている。
+**右端の「予測増分が正」から読もう。** このルールは、6,000人のうち `r sprintf("%.1f", 100 * mean(decision))`% に送る。青い点は一律非配布より **一人当たり`r sprintf("%.2f", mean(scores[, "予測増分が正"]))`円の増益**を示し、縦線の下端も0円の破線より上にある。表の「真の期待増分」はシミュレーションの答え合わせ用で、配布先を決めるときには使っていない。
 
-モデル上の増分が正でも、一回の実験では信頼区間が0をまたぐことがある。今回のように一人当たり数円の差を、一回の購入から得る数百円のばらつきの中で測るのは難しい。表の点推定だけで有効性を断定しない。ここでの区間は固定したルールの評価についてであり、学習標本を取り直したときのルールの変動やモデルの誤りは含まない。
+**わざわざ配布先を選ぶ価値はあるか。** 同じ実験データで「予測増分が正」と他のルールとの利益差を直接計算しよう。
+
+```{r}
+comparisons <- c("全員に配布", "高価値順")
+differences <- sapply(comparisons, function(rule) scores[, "予測増分が正"] - scores[, rule])
+advantage <- colMeans(differences)
+se_diff <- apply(differences, 2, sd) / sqrt(n_customer)
+knitr::kable(data.frame(comparisons, advantage, lower = advantage - 1.96 * se_diff,
+                        upper = advantage + 1.96 * se_diff),
+  digits = 2, row.names = FALSE,
+  col.names = c("比較相手", "配布先を予測増分で選ぶ利点（円／人）", "95%下限", "95%上限"))
+```
+
+全員に送る場合に比べて、一人当たり **`r sprintf("%.2f", advantage["全員に配布"])`円** 多く利益が残った。同じ枚数を高価値順に送る場合と比べても **`r sprintf("%.2f", advantage["高価値順"])`円** 多い。前者では効果の薄い相手への封入費を節約できた。後者では使った封入費が同額なので、差は**誰に送ったか**から生じている。
 
 ::: {.callout-note}
 ## ビジネスの現場で：実験と選択モデルの役割
@@ -357,7 +382,7 @@ ggplot(policy_table, aes(rule, estimate)) +
 
 ### 3.1 今後半年の期待利益を知りたい
 
-次は同じ顧客について、クーポンを配らず、今後6か月にどれだけ利益を生むかを考える。新しい購買回数モデルへ切り替える必要はない。前節の非配布時の選択確率と粗利を、将来の各機会について計算すればよい。
+キャンペーンが終わり、店はA・Bともに300円で販売する。同じ顧客がクーポンなしで今後6か月にもたらす利益を考えよう。第1節で求めたタイプの確率を使い、300円のメニューで各月の期待粗利益を計算する。
 
 顧客生涯価値（customer lifetime value、CLV）は、顧客が将来もたらす利益の割引期待値である。ここでは無限の将来まで含めず、今後 $H$ か月の粗利益に区切った有限期間の顧客価値を使う。月ごとの割引係数を $\delta$ とすれば、
 
@@ -373,12 +398,14 @@ $m_{jh}$ は円単位の粗利である。$H$ は予測する月数、$H_i$ は�
 今回は月に一回の選択機会があり、毎月A・B・非購入から一つ選ぶ。価格は300円ずつ、原価も一定で、タイプの変化・離脱・買いだめはない。分析時点の履歴で条件づけ、途中で得る将来のデータによる施策変更も行わない。この場合、
 
 $$
-\widehat V_i(6)=\left(\sum_{h=1}^6 0.99^h\right)\widehat R_i(0).
+\widehat V_i(6)=\left(\sum_{h=1}^6 0.99^h\right)\widehat R_i^{\mathrm{通常}}
 $$
 
-1か月先の100円を現在の99円と評価する設定である。CLVには獲得費や新しい施策費を自動的には含めない。
+となる。$\widehat R_i^{\mathrm{通常}}$ はA・Bがともに300円の月の予測粗利益である。1か月先の100円を現在の99円と評価する。CLVには獲得費や新しい施策費を自動的には含めない。
 
 ```{r}
+r0_type <- drop(p0_type[, 2:3] %*% (100 * (c(3, 3) - cost)))
+base_profit <- drop(w %*% r0_type)
 horizon <- 6
 discount <- .99
 clv_factor <- sum(discount ^ seq_len(horizon))
@@ -389,6 +416,34 @@ clv_example <- data.frame(history = names(example_y),
 knitr::kable(clv_example, digits = 1,
   col.names = c("履歴", "1か月の期待粗利益（円）", "6か月の顧客価値（円）"))
 ```
+
+#### 3万円の広告費をどちらに使うか {#ad-budget}
+
+店長は来月、地図アプリに店を載せるか、「深煎りコーヒー」で検索した人に広告を出すかを選ぶ。費用はどちらも3万円。広告を出さない場合に比べ、地図広告では新規客が100人、深煎りの検索広告では70人増えると見込んでいる。**30人多く呼べる地図広告を選ぶべきだろうか。**
+
+店長が知りたいのは、それぞれの広告で新しく来る人が、その後どれだけ店で買ってくれるかだ。来月の予算を決める時点では、その人たちの購買履歴はまだない。そこで、以前同じ経路から来た客を参考にする。ここでは、地図広告で増える客の一人当たり6か月粗利益を上の表の「A・B・非購入」と同額、検索広告で増える客の粗利益を「Aを6回」と同額と仮定しよう。
+
+```{r}
+#| echo: false
+ad_budget <- 30000
+ad_customers <- c(100, 70)
+ad_history <- c("A・B・非購入", "Aを6回")
+ad_clv <- round(clv_example$value[match(ad_history, clv_example$history)], 1)
+ad_profit <- ad_customers * ad_clv - ad_budget
+knitr::kable(data.frame(channel = c("地図広告", "深煎りの検索広告"),
+  customers = ad_customers, cost_per_customer = round(ad_budget / ad_customers),
+  clv = ad_clv, profit = ad_profit), format.args = list(big.mark = ","),
+  col.names = c("広告", "増える新規客（人）", "一人の獲得費（円）",
+                "一人の6か月CLV（円）", "広告費を引いた6か月利益（円）"))
+```
+
+一人を呼ぶのにかかる費用は、地図広告が300円、検索広告が約429円だ。それでも、**半年の利益が大きいのは検索広告**である。検索広告で増える70人がもたらす粗利益だけで3万円を回収し、`r format(ad_profit[2], big.mark = ",")`円が残る。地図広告より`r format(ad_profit[2] - ad_profit[1], big.mark = ",")`円多い。計算に使った100人と70人は、広告のおかげで増える人数だ。広告をクリックして来店した人数には、広告がなくても来た人が含まれうる。実務では、例えば広告を表示する群と表示しない群を無作為に分け、新規客が何人増えたかを別に推定する。
+
+::: {.callout-note}
+## HelloFreshは顧客価値を検索広告の入札にどう使うか
+
+ミールキットを販売するHelloFreshでは、同じ「初回注文1件」でも、その後何箱注文してくれるかで広告に払う価値が変わる。同社は、顧客がどの経路で来たか、利用を始めてからどのように注文したかを使って将来の注文を予測する。その予測から求めた顧客価値を、初回注文1件の価値としてGoogleの自動入札に渡す。こうすれば、半年分の注文がそろう前に、繰り返し注文する人を呼び込みやすい検索広告に予算を振り向けられる。同社の検索広告の比較実験では、一定の予算で獲得件数を最大化する運用に比べ、予測顧客価値を使った運用で、広告費1円当たりの成果額（ROAS）が14%高かったと報告している。[HelloFreshによる実験の解説（2024年）](https://engineering.hellofresh.com/how-predicting-customer-lifetime-value-enables-hellofresh-to-optimize-its-marketing-spend-014d03a9227f)
+:::
 
 ### 3.2 未来の選択を生成し、予測を検証する
 
@@ -438,7 +493,7 @@ knitr::kable(clv_error, digits = 1,
 
 ### 3.3 高い顧客価値と、施策で増やせる顧客価値
 
-今の設定では、6か月CLVの順位は非配布の1回当たり利益の順位と同じになる。しかしクーポンの配布には、その水準ではなく差が必要だった。長期施策でも同じで、施策 $a$ が作る将来の価格・選択確率・費用を使って $V_i(H;a)$ を求め、
+今の設定では、6か月CLVの順位は、両商品が300円のときの1回当たりの期待利益の順位と同じになる。しかしクーポンの配布には、その水準ではなく差が必要だった。長期施策でも同じで、施策 $a$ が作る将来の価格・選択確率・費用を使って $V_i(H;a)$ を求め、
 
 $$
 \Delta_i^{\mathrm{CLV}}=
@@ -629,7 +684,7 @@ AMCE（平均限界構成要素効果）は、他の属性や対抗商品を調�
 | 場面 | タイプの分布をどう使うか | 判断・確認すること |
 |---|---|---|
 | ターゲティング | 施策あり・なしの利益差を平均する | 増分が正の人に配る。固定したルールを実験で評価 |
-| 顧客価値 | 将来の商品選択確率を平均し、粗利と割引係数を掛けて合計する | 所定の環境での将来価値と、施策で増える価値を区別 |
+| 顧客価値 | 将来の商品選択確率を平均し、粗利と割引係数を掛けて合計する | 広告で増える新規客の将来粗利と獲得費から、広告の出稿先を選ぶ |
 | コンジョイント | 設計した選択質問からタイプ分布を更新し、候補商品の利益を平均する | 属性と価格を比較できる調査、対象市場での予測の妥当性 |
 
 ::: {.callout-important}
@@ -645,7 +700,7 @@ AMCE（平均限界構成要素効果）は、他の属性や対抗商品を調�
 
 ### 宿題
 
-1. 苦味好きである確率が高い人に、Aのクーポンを送ると利益が減る理由を、値引き前の購入と粗利から説明しよう。
+1. Aの200円引き券を送ると、苦味好きでは利益が増え、甘味好きでは利益が減る。値引き前後の購入確率、1杯の粗利、1通の封入費から、この違いを説明しよう。
 2. 同じ人のタイプの事後平均をlogitに代入する方法と、タイプ別の選択確率を平均する方法を比べよう。
 3. 月に一回から二回の選択機会へ変えると、今回の仮定のもとでCLVはどう変わるか。どの仮定が崩れると単純に2倍できないか。
 4. 産地表示への好みを学ぶコンジョイントを作るなら、モデルと質問のどこを追加するか考えよう。
