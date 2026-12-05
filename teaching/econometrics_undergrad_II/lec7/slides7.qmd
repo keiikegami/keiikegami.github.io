@@ -113,27 +113,32 @@ knitr::kable(example_table, digits = 3,
                 "次回非購入", "次回A", "次回B"))
 
 cost <- c(.5, 1)
-p1_type <- choice_prob(theta_grid, 2.5, 3)
-r0_type <- drop(p0_type[, 2:3] %*% (100 * (c(3, 3) - cost)))
-r1_type <- drop(p1_type[, 2:3] %*% (100 * (c(2.5, 3) - cost))) - 2
-gain_type <- r1_type - r0_type
-type_profit <- data.frame(type = type_names, base = r0_type,
-                          coupon = r1_type, gain = gain_type)
+campaign_price <- c(5, 3)
+discount <- 2
+send_cost <- 30
+coupon_price <- campaign_price - c(discount, 0)
+p0_campaign <- choice_prob(theta_grid, campaign_price[1], campaign_price[2])
+p1_campaign <- choice_prob(theta_grid, coupon_price[1], coupon_price[2])
+campaign_base_type <- drop(p0_campaign[, 2:3] %*% (100 * (campaign_price - cost)))
+campaign_coupon_type <- drop(p1_campaign[, 2:3] %*% (100 * (coupon_price - cost))) - send_cost
+gain_type <- campaign_coupon_type - campaign_base_type
+type_profit <- data.frame(type = type_names, base = campaign_base_type,
+                          coupon = campaign_coupon_type, gain = gain_type)
 knitr::kable(type_profit, digits = 2,
   col.names = c("タイプ", "非配布の期待利益", "配布の期待利益", "増分（円）"))
 
 type_profit_plot <- rbind(
-  data.frame(type = type_names, measure = "非配布の期待利益", value = r0_type),
+  data.frame(type = type_names, measure = "非配布の期待利益", value = campaign_base_type),
   data.frame(type = type_names, measure = "クーポンによる増分", value = gain_type))
 ggplot(type_profit_plot, aes(type, value)) + geom_col(fill = "#4477aa") +
   geom_hline(yintercept = 0, linetype = 2) +
   facet_wrap(~measure, scales = "free_y") + labs(x = NULL, y = "円／機会")
 
-base_profit <- drop(w %*% r0_type)
+campaign_base_profit <- drop(w %*% campaign_base_type)
 gain <- drop(w %*% gain_type)
 decision <- as.integer(gain > 0)
 target_examples <- data.frame(history = names(example_y),
-  base = drop(w_example %*% r0_type), gain = drop(w_example %*% gain_type))
+  base = drop(w_example %*% campaign_base_type), gain = drop(w_example %*% gain_type))
 target_examples$send <- target_examples$gain > 0
 knitr::kable(target_examples, digits = 2,
   col.names = c("履歴", "非配布の予測利益", "クーポンの予測増分", "配布する"))
@@ -141,18 +146,21 @@ knitr::kable(target_examples, digits = 2,
 set.seed(20260703)
 n_customer <- nrow(w)
 D <- rbinom(n_customer, 1, .5)
-p_exp <- choice_prob(theta_grid[customers$type], 3 - .5 * D, 3)
+pA_exp <- campaign_price[1] - discount * D
+p_exp <- choice_prob(theta_grid[customers$type], pA_exp, campaign_price[2])
 y_exp <- draw_choice(p_exp)
-R <- (250 - 50 * D) * (y_exp == 1) + 200 * (y_exp == 2) - 2 * D
+R <- 100 * (pA_exp - cost[1]) * (y_exp == 1) +
+     100 * (campaign_price[2] - cost[2]) * (y_exp == 2) - send_cost * D
+score <- D * R / .5 - (1 - D) * R / .5
 # 高価値顧客への配布は、比較のため人数をモデルのルールにそろえる
 n_send <- sum(decision)
 high_value <- integer(n_customer)
-high_value[head(order(-base_profit), n_send)] <- 1
-rules <- list("非配布" = rep(0, n_customer), "全員" = rep(1, n_customer),
-              "高価値から同人数" = high_value, "増分が正" = decision)
+high_value[head(order(-campaign_base_profit), n_send)] <- 1
+rules <- list("非配布" = rep(0, n_customer), "全員に配布" = rep(1, n_customer),
+              "高価値順" = high_value, "予測増分が正" = decision)
 policy_table <- do.call(rbind, lapply(names(rules), function(nm) {
   rule <- rules[[nm]]
-  z <- rule * (D * R / .5 - (1 - D) * R / .5)
+  z <- rule * score
   data.frame(rule = nm, send_rate = mean(rule), estimate = mean(z),
     se = sd(z) / sqrt(n_customer),
     truth = mean(rule * gain_type[customers$type]))
@@ -166,13 +174,22 @@ ggplot(policy_table, aes(rule, estimate)) +
   geom_hline(yintercept = 0, linetype = 2) +
   geom_errorbar(aes(ymin = estimate - 1.96 * se, ymax = estimate + 1.96 * se), width = .12) +
   geom_point(size = 2.5, color = "#4477aa") +
-  geom_point(aes(y = truth), shape = 4, size = 3) +
   labs(x = NULL, y = "一律非配布からの増分（円／対象顧客）")
 
+comparison_rules <- rules[c("非配布", "全員に配布", "高価値順")]
+policy_comparisons <- do.call(rbind, lapply(names(comparison_rules), function(nm) {
+  difference <- (decision - comparison_rules[[nm]]) * score
+  estimate <- mean(difference)
+  se <- sd(difference) / sqrt(n_customer)
+  data.frame(rule = nm, estimate = sprintf("%+.2f", estimate),
+             interval = sprintf("[%+.2f, %+.2f]", estimate - 1.96 * se, estimate + 1.96 * se))
+}))
+
 horizon <- 6
-discount <- .99
-clv_factor <- sum(discount ^ seq_len(horizon))
-clv_pred <- clv_factor * base_profit
+monthly_discount <- .99
+clv_factor <- sum(monthly_discount ^ seq_len(horizon))
+r0_type <- drop(p0_type[, 2:3] %*% (100 * (c(3, 3) - cost)))
+clv_pred <- clv_factor * drop(w %*% r0_type)
 clv_example <- data.frame(history = names(example_y),
   monthly = drop(w_example %*% r0_type),
   value = clv_factor * drop(w_example %*% r0_type))
@@ -183,7 +200,7 @@ set.seed(20260704)
 future_prob <- choice_prob(theta_grid[customers$type], 3, 3)
 future_y <- sapply(seq_len(horizon), function(h) draw_choice(future_prob))
 future_margin <- 250 * (future_y == 1) + 200 * (future_y == 2)
-clv_observed <- drop(future_margin %*% (discount ^ seq_len(horizon)))
+clv_observed <- drop(future_margin %*% (monthly_discount ^ seq_len(horizon)))
 # 過去だけから予測したCLVで5群に分ける。同順位は顧客ID順。
 clv_group <- pmin(5, ceiling(5 * rank(clv_pred, ties.method = "first") / n_customer))
 clv_table <- do.call(rbind, lapply(1:5, function(g) {
@@ -287,7 +304,6 @@ slides_plot_policy <- ggplot(policy_table, aes(rule, estimate)) +
   geom_hline(yintercept = 0, linetype = 2) +
   geom_errorbar(aes(ymin = estimate - 1.96 * se, ymax = estimate + 1.96 * se), width = .12) +
   geom_point(size = 2.8, color = "#4477aa") +
-  geom_point(aes(y = truth), shape = 4, size = 3) +
   labs(x = NULL, y = "一律非配布からの増分（円／対象顧客）")
 slides_plot_clv <- ggplot(clv_plot, aes(factor(group), value, fill = method)) +
   geom_col(position = "dodge") +
@@ -422,25 +438,23 @@ $$\widehat P_{ij}(p\mid H_i)
 
 logitの確率は、タイプに対して非線形だからである。
 
-## 1．Aの50円引きクーポン
+## 1．500円の苦いAを、誰に300円で売るか
 
-A・Bとも通常300円。原価はAが50円、Bが100円。
+キャンペーン期間はAが500円、Bが300円。原価はAが50円、Bが100円。
 
-Aのクーポンを送ると、Aの価格は250円になる。
+| 条件 | Aの価格 | Aの粗利 | Bの粗利 | 配布費 |
+|---|---:|---:|---:|---:|
+| 配布なし | 500円 | 450円 | 200円 | 0円 |
+| Aの200円引き券あり | 300円 | 250円 | 200円 | 30円 |
 
-| 配布 $a$ | Aの購入利益 | Bの購入利益 | 送付費 |
-|---|---:|---:|---:|
-| なし：0 | 250円 | 200円 | 0円 |
-| あり：1 | 200円 | 200円 | 2円 |
-
-送付費は買わなくても発生する。A・Bはどちらも自社商品。
+紙のクーポンを既存の郵便物に同封する。印刷・封入の30円は、購入の有無にかかわらず1通ごとにかかる。
 
 ## 購買確率を利益に換算する
 
 タイプ $k$ にクーポンを配る条件を $a$ とすると、
 
 $$r_k(a)=\sum_{j=A,B}100\{p_j(a)-c_j\}
-P_j(\vartheta_k;p(a))-2a.$$
+P_j(\vartheta_k;p(a))-30a.$$
 
 本人の期待利益は、タイプ別の利益を事後確率で平均した
 
@@ -450,16 +464,16 @@ $$\widehat r_i(a)=\sum_k\widehat w_{ik}r_k(a).$$
 商品Aの売上だけを見ると、BからAへの乗り換えや、もともとAを買った人への値引きを見落とす。ここではA・Bの利益と配布費を全部含める。
 :::
 
-## よく買うタイプへの配布が有利とは限らない {.nostretch}
+## 苦いAの値引きは、誰に効くか {.nostretch}
 
 ```{r}
 knitr::kable(slides_type_profit, digits = 2,
   col.names = c("タイプ", "配布なし利益（円）", "配布による増分（円）"))
 ```
 
-苦味好きは基準利益が高いが、値引きによる利益減も大きい。
+苦味好きでは、Aが500円から300円になると、Aを選ぶ確率が11.4%から48.8%に上がる。値引きと配布費を差し引いても利益が増える。
 
-この設定で増分が正になるのは、中間のタイプである。
+甘味好きは配らなくてもBを買いやすく、Aを値引きしても利益は増えない。
 
 ::: {.notes}
 これは設定したモデルのタイプ別理論値であり、観測できる顧客分類ではない。実際の配布では、本人が各タイプである事後確率を使う。
@@ -471,17 +485,21 @@ $$\widehat\Delta_i
 =\sum_k\widehat w_{ik}\{r_k(1)-r_k(0)\},\qquad
 \widehat a(H_i)=\mathbf1\{\widehat\Delta_i>0\}.$$
 
-予算制約がなく、他の顧客への影響もない場合のルールである。
+例では、Aを6回選んだ人には配り、Bを6回選んだ人には配らない。評価する6,000人のうち、配布候補は **`r sprintf("%.1f%%", 100 * mean(decision))`**。
 
-使うのは観測履歴から得た $\widehat w_{ik}$。真のタイプは使わない。
+::: {.notes}
+予算制約や他の顧客への影響はないとする。配布前の履歴から推定した事後確率を使って、期待利益が増える人を選ぶ。価格係数を既知とし、履歴の250〜350円の範囲を超えた500円でも同じモデルが成り立つと仮定している。
+:::
 
 ## モデルの比較を、独立した実験で確かめる
 
 1,200人の履歴から母集団割合を推定する。
 
-別の6,000人の施策前履歴でルールを固定し、確率 $e=1/2$ でクーポンを無作為に送る。
+別の6,000人について、過去6回の履歴から「配る予定の人」を決めておく。
 
-観測利益 $R_i$ は、その人が実際に受けた条件での利益である。
+実験では、6,000人全員にそれぞれ確率 $e=1/2$ で無作為に配る。予定に入っていた人の中にも、実際に受け取った人と受け取らなかった人ができる。
+
+その利益を比べれば、予定どおりに配った場合の利益増分を評価できる。
 
 ::: {.notes}
 モデルで有望な対象を選ぶ段階と、固定したルールの利益を評価する段階を分ける。無作為化実験では、本人の両方の潜在アウトカムは見えないが、ルールの平均的な利益増分を評価できる。
@@ -498,32 +516,38 @@ $$\widehat G(a)=\frac1N\sum_i a(H_i)
 
 $$\operatorname{SE}\{\widehat G(a)\}=s_Z/\sqrt N.$$
 
-## 配布ルールの実験評価 {.nostretch}
+## どの配り方なら、配布なしより利益が増えるか {.nostretch}
 
 ```{r}
-#| out-width: "760px"
+#| out-width: "820px"
+#| fig-height: 3.3
 slides_plot_policy
 ```
 
-点は実験での増分、線は近似95%信頼区間。×は生成モデルの基準。
+青丸は**全顧客一人当たりの利益差**の実験推定値、縦線は95%信頼区間。右端のルールで配ると、配布なしより利益が増える。
 
 ::: {.notes}
-実験評価には標本誤差があり、点推定の符号だけで利益が増えるかを断定しない。今回の「増分が正」ルールは点推定が約−0.89円で、95%区間は0を含む。評価標本を見ながらルールを選び直すと、この評価の意味が変わる。
+0円が誰にも配らない場合の利益。高価値順は、クーポンを配らなくてもキャンペーン価格で期待利益が高い順に、モデルのルールと同人数に配る。右端は予測増分が正の人にだけ配るルールで、実験でも縦線の下端が0円を上回る。
 :::
 
-## モデルによる比較と、実験による評価
+## 配布先を選ぶと、いくら利益が増えたか
 
-モデルでは、好み・価格・選択の関係を使って配布先を決めた。
+「予測増分が正」の人に配った場合と、各ルールとの利益差を、同じ実験で直接比べる。
 
-実験では、固定した配布ルールの平均利益を確かめた。
+```{r}
+knitr::kable(policy_comparisons, align = c("l", "r", "r"),
+  col.names = c("比較する配り方", "利益差（円／全顧客）", "95%信頼区間"))
+```
 
-価格係数やタイプの仮定が誤っていれば、予測した増分も変わる。
+同じ人数に配る場合も、キャンペーン価格での利益がもともと高い人より、**値引きで利益が増えると予測した人**を選ぶほうがよい。
 
-試していない施策への外挿には、さらに仮定が要る。
+::: {.notes}
+各顧客の実験での利益差を、二つのルールで配る・配らないという判断の差に掛ける。両方のルールで配布の判断が一致する人の寄与はゼロ。これを6,000人で平均し、差の標準誤差から信頼区間を求める。
+:::
 
 ## 2．同じ顧客の6か月の価値
 
-今度はクーポンなし、A・Bとも300円を続ける。
+キャンペーンを終え、A・Bとも300円の通常メニューを6か月続ける。
 
 毎月1回の選択機会があり、好みと原価も変わらないとする。
 
@@ -537,13 +561,13 @@ slides_plot_policy
 
 $$V_i(H)=E\left[\left.\sum_{h=1}^{H}\delta^hM_{ih}\right|H_i\right].$$
 
-今回は毎月同じ条件なので、
+通常メニューでのタイプ別期待利益を $r_k^{\mathrm{reg}}$ とすると、
 
 $$\widehat V_i(6)=\left(\sum_{h=1}^{6}0.99^h\right)
-\sum_k\widehat w_{ik}r_k(0).$$
+\sum_k\widehat w_{ik}r_k^{\mathrm{reg}}.$$
 
 ::: {.notes}
-CLVは将来の利益をどう集計するかという評価量である。今回は離散選択モデルから毎月の選択確率を計算して、そのまま利益に換算する。購入頻度だけを扱う別モデルへの切り替えは行わない。
+ここでのタイプ別利益はA・Bとも300円の通常メニューで計算する。CLVは将来の利益をどう集計するかという評価量である。今回は離散選択モデルから毎月の選択確率を計算して、そのまま利益に換算する。購入頻度だけを扱う別モデルへの切り替えは行わない。
 :::
 
 ## 好みの分布を固定して、将来を予測する
