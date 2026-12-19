@@ -439,6 +439,76 @@ $$
 担当者が代わってもバスの運行は続く。割引により費用を有限の数字で比べられるが、後ろ向きに計算するための最終日はない。
 :::
 
+## 走行距離が4に戻るのは何日後か
+
+朝の走行距離がバスの状態 $x$ である。9以上を一つにまとめると、**期間は無限でも、状態は $x\in\{1,2,\ldots,9\}$ の9通り**である。
+
+試しに「距離が5未満なら維持し、5以上なら交換する」という政策を考えよう。
+
+```{r}
+#| label: policy-path-9
+#| echo: false
+#| output: asis
+# 今朝が0日目。行動を選ぶ前の走行距離を毎朝記録する。
+local({
+  day <- 0:15
+  state <- integer(length(day))
+  state[1] <- 4L
+  for (i in seq_len(length(day) - 1L)) {
+    state[i + 1L] <- if (state[i] >= 5L) 1L else min(state[i] + 1L, 9L)
+  }
+  stopifnot(identical(day[state == 4L], c(0L, 5L, 10L, 15L)),
+            identical(day[state >= 5L], c(1L, 6L, 11L)))
+  px <- 54 + 38 * day
+  py <- 250 - 35 * state
+  out <- function(...) cat(sprintf(...))
+  label <- function(x, y, s, ink = "#384f62", size = 18, bold = 500) {
+    out('<text x="%d" y="%d" style="fill:%s;font-size:%dpx;font-weight:%d">%s</text>',
+        x, y, ink, size, bold, s)
+  }
+  cat('\n\n```{=html}\n<div class="bus9" id="policy-path9">')
+  cat('<svg viewBox="0 0 680 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="距離5以上で交換する例。今朝は4、翌朝は5で交換し、次の朝から1、2、3と増える。5日後、10日後、15日後に再び4になる。">')
+  label(102, 28, "朝の走行距離 x", "#20374a", 20, 600)
+  label(340, 277, "今朝からの日数", "#20374a", 20, 600)
+  for (v in 1:5) {
+    y <- 250 - 35 * v
+    if (v == 4) {
+      out('<path d="M44 %dH649" stroke="#9abeda" stroke-width="2" stroke-dasharray="5 5"/>', y)
+      label(24, y+7, v, "#124e82", 21, 700)
+    } else {
+      out('<path d="M44 %dH649" stroke="#dce5eb" stroke-width="1.5"/>', y)
+      label(24, y+6, v)
+    }
+  }
+  for (i in seq_len(length(day)-1)) {
+    ink <- if (state[i] >= 5) "#007660" else "#316794"
+    out('<path d="M%d %dL%d %d" stroke="%s" stroke-width="3.4" stroke-linecap="round"/>',
+        px[i], py[i], px[i+1], py[i+1], ink)
+  }
+  for (i in seq_along(day)) {
+    if (state[i] == 4) {
+      out('<circle cx="%d" cy="%d" r="7" stroke="#124e82" stroke-width="4" fill="white"/>',px[i],py[i])
+      label(px[i], 245, day[i], "#124e82", 21, 700)
+    } else {
+      label(px[i], 245, day[i])
+      if (state[i] >= 5) {
+        out('<path d="M%d %d l9 9 -9 9 -9 -9Z" fill="#007660" stroke="white" stroke-width="1.5"/>', px[i],py[i]-9)
+        label(px[i], py[i]-16, "交換", "#006351", 19, 600)
+      } else {
+        out('<circle cx="%d" cy="%d" r="5.2" fill="#316794" stroke="white" stroke-width="1.5"/>',px[i],py[i])
+      }
+    }
+  }
+  cat('</svg></div>\n```\n\n')
+})
+```
+
+**今朝、5日後、10日後、15日後**の白丸は、どれも同じ距離4を表す。
+
+::: {.notes}
+9以上では交換すれば今日の支払いは維持費以下で、翌朝の距離も小さくなる。そこで距離も維持費も9で頭打ちとしてよい。図では今朝は4で維持、翌朝は5で交換する。同じ状態で同じ行動をとり、翌朝の状態も決まるので、一度4に戻れば同じ5日間を繰り返す。5まで待つのが最適かはまだ分からない。
+:::
+
 ## 交換するために、今日5を余計に払う価値はあるか
 
 ```{=html}
@@ -494,14 +564,16 @@ $$
 
 ## 無限期間の価値関数を不動点として定義する
 
-明日からの費用を仮の表 $W$ に書く。各距離で今日の安い方を選び、表を書き直す操作を $T$ とする。
+維持した翌朝の状態は $m(x)=\min\{x+1,9\}$、交換した翌朝の状態は1。
+
+明日からの費用を仮の表 $W$ に書く。9通りの状態それぞれで今日の安い方を選び、表を書き直す操作を $T$ とする。
 
 $$
-(TW)(x)=\min\{x+\beta W(x+1),\ 9+\beta W(1)\}.
+(TW)(x)=\min\{x+\beta W(m(x)),\ 9+\beta W(1)\}.
 $$
 
 ::: {.keybox}
-無限期間の価値関数 $C$ を、$T$ の有界な不動点として定義する。
+無限期間の価値関数 $C$ を、$T$ の不動点として定義する。
 
 $$
 C=TC
@@ -523,7 +595,7 @@ $$
 - 2人の立場を入れ替えても同じことが言える。
 
 ::: {.keybox}
-$0<\beta<1$ なら $T$ は縮小写像。どの有界な表から始めても、一つの不動点に近づく。
+$0<\beta<1$ なら $T$ は縮小写像。どの表から始めても、一つの不動点に近づく。
 :::
 
 ::: {.notes}
@@ -549,7 +621,7 @@ repeat {
 C <- new
 ```
 
-距離が9以上なら交換してよいので、9番目にまとめている。
+`pmin(x + 1, 9)` は、維持した翌朝の状態 $m(x)$ である。
 
 ::: {.notes}
 距離が9以上なら今日だけでも交換費以下にはならず、交換すれば明朝の距離も小さい。最初は距離4で維持175と交換180を比べ、175を次の表に書く。
@@ -607,7 +679,7 @@ $$
 </div>
 ```
 
-4日後には再び同じ問題を解く。
+距離5まで待つと5日後、距離4で交換すると **4日後** に同じ距離4に戻る。
 
 $$
 C(4)=9+\beta+2\beta^2+3\beta^3+\beta^4 C(4).
