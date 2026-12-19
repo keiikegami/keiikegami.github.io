@@ -1,6 +1,6 @@
 ---
-title: "Lecture 11：Dynamic pricing"
-subtitle: "企業の動学的価格設定・コース総括｜計量経済学II"
+title: "Lecture 11：スイッチングコスト、ロイヤルティ、買いだめ"
+subtitle: "状態依存と買いだめの動学｜計量経済学II"
 author: "Kei Ikegami"
 lang: ja
 format:
@@ -28,10 +28,10 @@ execute:
 library(ggplot2)
 library(dplyr)
 library(tidyr)
+library(fixest)
 library(knitr)
-library(patchwork)
 
-set.seed(20265)
+set.seed(202614)
 
 theme_slide <- function() {
   fam <- if (Sys.info()[["sysname"]] == "Darwin") "Hiragino Sans" else ""
@@ -46,19 +46,19 @@ options(scipen = 8)
 
 | 時間 | 内容 |
 |---|---|
-| 10分 | 復習クイズ |
-| 8分 | 個人への施策から、時間を通じた価格設定へ |
-| 7分 | 静学的な価格の復習 |
-| 15分 | 消費者の値下げ待ちと企業の価格案 |
-| 25分 | 在庫と販売期限を持つ企業の問題 |
-| 15分 | 需要の推定誤差と収益 |
-| 10分 | 講義全体のつながり・まとめ |
-
-ピーク時料金とサージ価格は補足資料。
+| 10分 | Quiz（解答5分 + 解説5分） |
+| 8分 | 導入：2つの謎 |
+| 12分 | 状態依存 vs 異質性：似た記述統計は識別ではない |
+| 12分 | naive推定はどう間違えるか・2つの対策 |
+| 6分 | 状態変数のカタログ |
+| 12分 | 在庫モデル：DPを解いて買いだめを見る |
+| 12分 | スパイクとdip・短期 vs 長期弾力性 |
+| 8分 | 価格差別と反実仮想 |
+| 5分 | まとめ・宿題・次回予告 |
 
 ::: {.notes}
-- 最終回。RMのBellman方程式と、需要推定から価格政策を作る流れを扱う。第9回の無限期間問題に対し、今回は有限期間である。
-- 細部よりも「コース全体がどうつながっているか」の実感を優先する回であることを最初に宣言。
+- 今日は前半（ロイヤルティの識別）と後半（買いだめ）でテーマが大きく変わる2部構成。
+- 前半は状態依存と異質性を分けるパネルlogit、後半は第9回のBellman方程式を使う在庫モデル、と区別する。
 :::
 
 ## Quiz（前回の復習・10分）
@@ -73,1157 +73,962 @@ options(scipen = 8)
 
 ::: {.notes}
 - 解答5分 → 解説5分。解説は別資料 quiz11_solution を使う（スライドには載せない）。
-- 3問とも第10回の要点（少数の購買統計では状態依存と異質性を区別しにくいこと、買いだめ、一時的価格と恒久価格の反応の違い）に対応。
-- 消費者の待機を扱う2期間モデルと、新しい顧客が各期に来る企業の在庫DPを分けて扱う。
+- 3問とも第10回の核心（choice-specific value と Bellman、CCP が NFXP より軽い理由、myopic 推定の危険）に対応。
+- 設問3（myopic 推定は反実仮想を外す）が、今日の後半「静学推定は長期の価格反応を外す」にそのまま繋がる、と解説時に一言。
 :::
 
-# 導入：「dynamic」の交通整理 {background-color="#1f3552"}
+# 導入：2つの謎 {background-color="#1f3552"}
 
 ::: {.notes}
-- ここから本編。この節は10分。
+- ここから本編75分。この節は8分。
 :::
 
-## 前回とのつながり
+## 好みを学ぶことと、行動が状態を変えること
 
-- 第7回：目的に応じて施策の増分利益、顧客価値、商品属性への反応を学ぶ
-- 第9〜10回：先読み、状態依存、買いだめを考える
-- 今回：消費者の将来の反応と、企業自身の在庫・期限を踏まえて価格を選ぶ
+- 第6回：履歴が増えると、その人の固定的な好みについて分かることが増える
+- 第9回：動的計画法でエンジンの交換時期を求める
+- 第10回：Rust（1987）に沿って交換の記録から費用を推定する
+- 今回：同じブランドを買い続ける理由を、固定的な好みと状態依存に分ける
+- 一度買ってもらう施策の長期効果は、どちらの仕組みかによって異なる
 
 ::: {.notes}
-最初の例は在庫が十分ある2期間の価格約束。その後の在庫DPは各期に新規顧客が来るモデル。待機と企業在庫を同時に組み込んだものではないので、仮定を分けて説明する。
+前半のラグ付きlogitは、状態依存と異質性を分けるための統計モデル。将来価値を最大化するDDCそのものではない。後半で在庫のBellman方程式に戻る。
 :::
 
 ## 今日押さえたいこと
 
-1. 「dynamic pricing」という言葉に混ざっている**3つの別物**を交通整理できる
-2. 静学の**逆弾力性ルール**を出発点に、RMでは在庫の機会費用がどう加わるかを確認する
-3. 第9回の無限期間の価値関数反復と区別し、有限期間のrevenue managementを**終端から後ろ向きに解く**
-4. surge pricing が需給反応と摩擦を通じて「**市場を回す**」役割を持ち得ることと、その大きさは実証問題であることを理解する
-5. 需要推定×因果推論×異質性×動学が「**価格を賢く決める**」という1つの課題に収束することを確認する
+1. 「同じブランドを買い続ける」持続性は、**本物の状態依存**と**個人異質性**のどちらからも生まれる
+2. naiveなpooled logitは、異質性しかない世界でも**偽の状態依存**を検出する
+3. 動学logitの固定効果MLEには短パネル問題があり、**Wooldridge型CREは残差REの積分まで必要**
+4. 在庫を持てる財では、セールは**将来需要の前借り**（post-promotion dip）
+5. 一時的なセールへの反応を恒久的な値下げへの反応と読むと、**この例では長期の反応を過大評価**する
 
 ::: {.notes}
-- 3が今日の技術的な山場、5が最終回としてのメッセージの山場。
+- 1〜3が前半、4〜5が後半。5が今日一番の実務的メッセージ。
 :::
 
-## 価格を変える3つの話を区別する
+## 謎1：「ロイヤルな顧客」の正体
 
-1. **時間帯・需給**で価格が変わる：電気のピーク課金、ライドシェアのサージ、深夜タクシー
-2. **販売期限と在庫**で価格が変わる：航空券・ホテル。revenue management（RM）の領域
-3. **顧客ごと**に価格が変わる：会員ランク割引、履歴ベースのクーポン・パーソナライズ価格
+あるブランドを何度も買い続ける顧客が観測された。これは——
 
-- (1)(2)は「同じ商品を同じ客に、状況に応じて違う価格で」
-- (3)は「同じ状況で、違う客に違う価格で」
-- この講義では (1)(2) を **dynamic pricing**、(3) を **personalized pricing** と呼び分ける
-
-::: {.notes}
-- ニュースでは「AIが個人ごとに価格を決める」話と「航空券が満席に近づくと値上がりする」話が同じ言葉で語られるが、主に解く状態・識別・制約は異なる。
-- 今日は(1)(2)が主役。(3)は復習程度。
-:::
-
-## この講義での定義
-
-::: {.keybox .fragment}
-**企業の価格「ルール」が、時間・在庫・市場需要などの運用状態の関数になっている。** これを dynamic pricing と呼ぶ。顧客の属性・履歴に応じる personalized pricing は隣接領域だが別概念。
-:::
-
-- 第9回の言葉で言えば：状態 $x$ を見て行動（価格）を決める**政策関数**を設計する問題
-- 両者を組み合わせることはできるが、必要な識別・モデル・リスクは同じではない
-
-::: {.notes}
-- 第9回では消費者の政策関数（状態を見て行動を選ぶ）を推定した。今日は企業の政策関数を「設計」する。推定と設計、向きが逆になる。
-:::
-
-## ビジネスの現場で：「うちも導入しよう」と言われたら
-
-経営会議で「競合がAIで価格を変えているらしい。うちも」という話が出たら、最初にすべき質問：
+- そのブランドに本当に**引き留める力**がある（ロイヤルティ、スイッチングコスト、学習効果）？
+- それとも、**もともとそのブランドが好きな人**が毎回同じものを買っているだけ？
 
 . . .
 
-> それは (1)(2)(3) の**どれ**の話ですか？
-
-- 閑散期・繁忙期で変えたい → (1)(2)：今日学ぶ在庫・時間の状態管理
-- 優良顧客とライトユーザーで変えたい → (3)：personalized pricing
-- 必要な識別・モデルと、公平性・炎上リスクの論点も異なる
-
-::: {.callout-note .fragment}
-二値・少数の離散armなら、各armの効果を識別できる実験とoverlapのもとでCATE / policy learningを使える場合がある。連続・多値価格には、需要曲線・dose-response・choice model、価格のsupport / overlap、対応するpolicy learningが必要。
-:::
+どちらの答えかで、ロイヤルティ施策・顧客獲得投資の価値が**まるで違う**。
 
 ::: {.notes}
-- 同じ言葉で会議が進むと議論がかみ合わない。最初の交通整理だけでプロジェクトの方向性が変わる。
-- (3)の炎上リスク：同じ商品なのに人によって値段が違う、という不公平感（第10回のAmazon価格実験騒動の逸話）。
+- 前者には追加購買を生む継続経路がある。後者では、高い反復購買率だけから施策の増分効果を推論できない。どちらも最終的には施策の因果効果と増分NPVで判断する。
+- CRMの「購入回数トップ20%＝ロイヤル顧客」という定義を疑う、という実務の話を口頭で。
 :::
 
-# 静学ベンチマーク：逆弾力性ルール {background-color="#1f3552"}
+## 謎2：セールの「山」の正体
 
-::: {.notes}
-- この節は8分。動く価格の前に、動かない価格の復習。
-:::
+あるセールで売上が大きく伸びた。これは——
 
-## すべての出発点：独占企業の価格づけ
-
-需要量 $q(p)$、限界費用 $mc$ の独占企業の利潤：
-
-$$
-\pi(p) = (p - mc) \, q(p)
-$$
-
-. . .
-
-一階条件を整理すると**逆弾力性ルール**（Lerner指数）：
-
-$$
-\frac{p - mc}{p} = \frac{1}{|\eta(p)|}
-$$
-
-. . .
-
-マージン率は弾力性の逆数で決まる。
-
-::: {.notes}
-- 第2〜4回でロジットの弾力性推定をあれだけ丁寧にやったのは、この式の右辺を計算する土俵に立つためだった。
-- 「弾力性を知らなければ、適切な価格を計算する土俵にすら立てない」。
-:::
-
-## logit需要のもとでの利潤
-
-財1つ（買う／買わない、outsideが $j=0$）。条件付き購買確率を $s(p)$ と書く：
-
-$$
-s(p) = \frac{\exp(\theta_0 - \alpha p)}{1 + \exp(\theta_0 - \alpha p)}
-$$
-
-. . .
-
-一定の限界費用 $mc$ のもとで、1人あたり期待利潤は
-
-$$
-\pi(p) = s(p)(p-mc)
-$$
-
-::: {.notes}
-- 記法の確認：α > 0 は第2回以来の価格係数。動学ブロックの慣習で効用パラメータはθ、割引因子はβ（後で出る）。
-- 後の数値例では $mc=0$。「1席売る追加コストがほぼゼロ」という航空券・ホテルの簡略化。
-:::
-
-## 利潤カーブと最適価格
-
-```{r}
-#| label: static-calc
-#| include: false
-theta0 <- 6.0
-alpha  <- 0.045
-mc     <- 0
-
-s_p <- function(p, theta0, alpha) {
-  u <- theta0 - alpha * p
-  1 / (1 + exp(-u))
-}
-
-p_grid_static <- seq(1, 350, length.out = 200)
-profit_grid <- s_p(p_grid_static, theta0, alpha) * (p_grid_static - mc)
-static_df <- data.frame(price = p_grid_static, profit = profit_grid)
-p_star_static <- p_grid_static[which.max(profit_grid)]
-```
-
-```{r}
-#| label: fig-static-profit
-#| fig-height: 3.8
-ggplot(static_df, aes(x = price, y = profit)) +
-  geom_line(color = "steelblue", linewidth = 1) +
-  geom_vline(xintercept = p_star_static, linetype = "dashed", color = "firebrick") +
-  annotate("text", x = p_star_static + 40, y = max(profit_grid) * 0.9,
-           label = paste0("p* = ", round(p_star_static, 1)), color = "firebrick", size = 5) +
-  labs(x = "価格 p", y = "期待収益（1人あたり）",
-       title = "logit需要のもとでの利潤カーブと最適価格")
-```
-
-- この単一商品・二値logit・一定限界費用の例では山が1つ。これはロジット**対数尤度**の凹性とは別の主張であり、複数商品や非線形費用では利潤が大域的に凹とは限らない。
-
-::: {.notes}
-- 第2回の「価格 vs 予測収入」の図とまったく同じ構造。ここまでは既習の復習。
-:::
-
-## 一階条件は固定点方程式
-
-微分してゼロと置くと（導出はノートの折りたたみcallout）：
-
-$$
-p^* = mc + \frac{1}{\alpha\{1-s(p^*)\}}
-$$
-
-- $p^*$ が両辺にある固定点。**この単一商品・二値logit・一定 $mc$ という仕様に限れば** Lambert $W$ で閉形式にもできる：
-
-$$
-p^*=mc+\frac{1+W\!\left(\exp(\theta_0-\alpha mc-1)\right)}{\alpha}.
-$$
-
-- 本講義では、特殊関数に頼らず利潤を数値的に最大化する。
-
-::: {.keybox .fragment}
-静学の教訓：価格を決めるには、価格に対する需要の反応と費用が必要である。$\alpha$ は価格係数であり、弾力性そのものではない。後の在庫モデルでは、ここに在庫を残す機会費用が加わる。
-:::
-
-::: {.notes}
-- dynamicになっても経済学の原理は変わらない、という安心材料。
-- 静学では価格について数値最適化する。後の有限期間DPでは、各状態での価格最適化を終端から後ろ向きに行う。BLPの固定点反復とは手順が異なる。
-:::
-
-# 消費者が値下げを待つときの価格設定 {background-color="#1f3552"}
-
-## 今買うか、待つか
-
-- 評価額$v_i$は0〜20千円の一様分布。一人1本、在庫は十分ある
-- 企業は$p_1,p_2$を最初に公表し、その価格を守る
-- 消費者の選択：$\max\{v_i-p_1,\;0.8(v_i-p_2),\;0\}$
-- 企業の利益：$p_1P(\text{今買う})+p_2P(\text{後で買う})$
-
-現在の需要は、将来の価格にも依存する。
-
-::: {.notes}
-この例では評価額の分布は既知、企業は2期間の利益を割り引かない。消費者の割引因子だけ0.8とする。価格約束ができない場合は別のゲームになる。
-:::
-
-## 価格案を同じ消費者に対して評価する
-
-```{r}
-#| label: strategic-waiting-prices
-values_wait <- (seq_len(5000) - 0.5) / 5000 * 20
-beta_consumer <- 0.8
-waiting_outcome <- function(p1, p2, forward = TRUE) {
-  now <- values_wait - p1
-  later <- beta_consumer * (values_wait - p2)
-  buy_now <- if (forward) now >= pmax(0, later) else now >= 0
-  buy_later <- !buy_now & values_wait >= p2
-  c(share_now = mean(buy_now), share_later = mean(buy_later),
-    profit = p1 * mean(buy_now) + p2 * mean(buy_later))
-}
-price_pairs <- expand.grid(p1 = seq(4, 16, by = 0.25),
-                           p2 = seq(4, 16, by = 0.25))
-price_pairs$profit_forward <- mapply(function(a, b) waiting_outcome(a, b)[3],
-                                    price_pairs$p1, price_pairs$p2)
-price_pairs$profit_myopic <- mapply(function(a, b) waiting_outcome(a, b, FALSE)[3],
-                                   price_pairs$p1, price_pairs$p2)
-wait_best <- price_pairs[which.max(price_pairs$profit_forward), ]
-myopic_best <- price_pairs[which.max(price_pairs$profit_myopic), ]
-price_rules <- data.frame(rule = c("同じ価格を維持", "待機を無視して選ぶ", "待機を考慮して選ぶ"),
-                          p1 = c(10, myopic_best$p1, wait_best$p1),
-                          p2 = c(10, myopic_best$p2, wait_best$p2))
-wait_results <- t(mapply(waiting_outcome, price_rules$p1, price_rules$p2))
-wait_table <- cbind(price_rules, wait_results)
-kable(wait_table, digits = 3, row.names = FALSE,
-      col.names = c("価格の選び方", "1期目価格", "2期目価格", "1期目購入率", "2期目購入率", "顧客1人あたり利益"),
-      caption = "すべての価格案を、将来の価格を知っている同じ消費者に対して評価する（価格・利益：千円）")
-```
-
-::: {.notes}
-待機を無視すると、大きな値下げを予定した価格案を選んでしまう。どの案も、実際には将来価格を知っている消費者に対して評価する。
-:::
-
-## 待機を考慮した利益
-
-```{r}
-#| label: fig-waiting-profit
-#| fig-cap: "将来の値下げを待つ消費者に対する利益。候補価格は0.25千円刻み。"
-ggplot(price_pairs, aes(p1, p2, fill = profit_forward)) +
-  geom_tile() +
-  geom_point(data = price_rules[-1, ], aes(p1, p2, shape = rule),
-             inherit.aes = FALSE, size = 3, color = "black", fill = "white") +
-  scale_shape_manual(values = c(21, 24)) +
-  scale_fill_viridis_c(breaks = c(3.5, 4, 4.5, 5)) +
-  labs(x = "1期目価格（千円）", y = "2期目価格（千円）", fill = "顧客1人あたり利益（千円）", shape = NULL) +
-  guides(fill = guide_colorbar(barwidth = grid::unit(5, "cm"),
-                             barheight = grid::unit(0.35, "cm"), order = 1),
-         shape = guide_legend(nrow = 1, order = 2)) +
-  theme(legend.position = "bottom", legend.box = "vertical")
-```
-
-# Revenue management {background-color="#1f3552"}
-
-::: {.notes}
-- この節は24分。今日の技術的な核心。Bellman方程式→backward induction→ヒートマップ→bid price→固定価格比較。
-:::
-
-## 設定：航空券1路線
-
-- 残り日数 $t$（$t=T$ が今日、$t=0$ が出発日＝販売終了）
-- 残り座席数 $c$（$c=0$ なら完売）
-- 毎期、確率 $\bar\lambda$ で1人の客が到着。到着した客はロジットで購買を決める
-
-$$
-\lambda(p) = \bar\lambda \cdot \frac{\exp(\theta_0 - \alpha p)}{1 + \exp(\theta_0 - \alpha p)}
-$$
-
-- 「客が来るか」と「来た客が買うか」を分けるのは実務データとの対応（訪問数×訪問あたり購買率）
-
-::: {.notes}
-- POSやWebログでは「訪問数」と「訪問あたり購買率」を別々に観測できることが多い。
-- 状態は (t, c) の2次元、行動は価格 p。第9回の記法なら x = (t,c)、a = p。
-:::
-
-## Bellman方程式
-
-$$
-V(t, c) = \max_{p} \left( \lambda(p) \left[ p + V(t-1, c-1) \right] + (1 - \lambda(p)) \, V(t-1, c) \right)
-$$
-
-| 今期の事象 | 確率 | 今期収入 | 次期の状態 | 継続価値 |
-|---|---:|---:|---|---:|
-| 売れる | $\lambda(p)$ | $p$ | $(t-1,c-1)$ | $V(t-1,c-1)$ |
-| 売れない | $1-\lambda(p)$ | $0$ | $(t-1,c)$ | $V(t-1,c)$ |
-
-- 各枝で「確率 ×（今期収入＋継続価値）」を作り、2枝を足してから $p$ で最大化する。
-- 境界条件は2つ：
-  - 在庫が尽きたら以後の収益ゼロ（$V(t, 0) = 0$）
-  - 期限が来たら以後の収益ゼロ（$V(0, c) = 0$）
-
-::: {.notes}
-- 今の収益と将来価値を足し合わせる点は第9回と共通する。今回は有限期間で、状態は残り期間と在庫、行動は価格である。
-- 第9回は無限期間の価値関数反復。今回は有限期間なので、終端での価値を置き、backward inductionで後ろ向きに解く。
-:::
-
-## 第9回との対応・記法の断り
-
-| 第9回（Rustのバス） | 今日（航空券RM） |
-|---|---|
-| 状態：走行距離 | 状態：残り期間と残り座席の組 |
-| 行動：交換する／しない | 行動：今日の価格 |
-| 無限期間：価値関数反復 | 有限期間：終端からのbackward induction |
-
-- 割引因子 $\beta$：今日は販売期間が数十日と短いので、実質 $\beta = 1$（将来の座席の価値を割り引かない）で解く
-- 効用パラメータは $\theta$、価格係数は $\alpha$（第2回以来の記法）
-
-::: {.notes}
-- 動学3回の記法の約束：割引因子はβ、効用パラメータはθ（需要推定の回のβ＝選好パラメータとは別物）。
-- 長期在庫や与信のような文脈ではβ<1を入れるが、今日の例では省略しても本質は変わらない。
-:::
-
-## Rで解く（1）：パラメータと購買確率
-
-```{r}
-#| label: dp-setup
-#| echo: true
-#| output-location: fragment
-theta0     <- 6.0     # 価格ゼロでの基準効用
-alpha      <- 0.045   # 価格係数（第2回以来の記法、alpha > 0）
-lambda_bar <- 0.95    # 1期あたりの客の到着確率
-T_period   <- 60      # 販売期間（残り日数の最大値）
-C_capacity <- 30      # 座席数
-
-p_grid <- seq(1, 350, length.out = 150)
-
-purchase_prob <- function(p, theta0, alpha, lambda_bar) {
-  u <- theta0 - alpha * p
-  lambda_bar * (1 / (1 + exp(-u)))
-}
-```
-
-60日で30席を売り切りたい航空会社、というイメージ。
-
-::: {.notes}
-- 静学ベンチマークと同じθ0, αを使う。到着確率0.95×購買確率×60日 ≈ 期待需要。30席に対して需要はやや潤沢な設定。
-- p_gridは講義ノートより粗くしてある（結果はほぼ同じ）。
-:::
-
-## Rで解く（2）：backward induction
-
-```{r}
-#| label: dp-solve
-#| echo: true
-#| output-location: fragment
-solve_dp <- function(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid) {
-  # 行 t+1 が状態t、列 c+1 が状態c（Rは1始まり、DPの状態は0始まり）
-  V       <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  pstar   <- matrix(NA_real_, nrow = T_period + 1, ncol = C_capacity + 1)
-  lamstar <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  lam_grid <- purchase_prob(p_grid, theta0, alpha, lambda_bar)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      # V[t, c] = V(t-1, c-1)（購入時）、V[t, c + 1] = V(t-1, c)（非購入時）
-      obj <- lam_grid * (p_grid + V[t, c]) + (1 - lam_grid) * V[t, c + 1]
-      best <- which.max(obj)
-      V[t + 1, c + 1]       <- obj[best]
-      pstar[t + 1, c + 1]   <- p_grid[best]
-      lamstar[t + 1, c + 1] <- lam_grid[best]
-    }
-    V[t + 1, 1] <- 0   # 在庫ゼロなら収益なし
-  }
-  list(V = V, pstar = pstar, lamstar = lamstar)
-}
-```
+- **新しい需要**を掘り起こしたのか？
+- それとも、来週買うはずだった人が**前倒しで買っただけ**（未来の需要の前借り）なのか？
 
 ::: {.warnbox .fragment}
-Rの1始まり索引とDPの0始まり状態のズレに注意。`V[t, c]`・`V[t, c + 1]`・`V[t + 1, c + 1]` という3つの似た添字は**バグではなく対応規則**。添字を書くたびに「数式のどの状態か」を確認すること（ノートのcallout参照）。
+どちらの謎も根っこは同じ：**観測された「持続性」や「山」の解釈問題**。見誤ると、効果の薄い獲得施策への大金投入や、利益を毀損する安売り合戦にはまり込む。
 :::
 
 ::: {.notes}
-- この教材を作る過程で実際に踏んだ落とし穴：非購入時の項のつもりで書いた添字が計算中の状態自身を指してしまい、動的価格が固定価格を下回るという理論上あり得ない結果が出た。
-- 対策：0始まり配列の言語（Python等）で参照実装を作り、数値を突き合わせる。
+- 謎1が前半、謎2が後半のテーマ。頭の切り替えポイントを予告しておく。
 :::
 
-## 解けた：状態ごとの最適価格
+## 記法の注意：状態依存パラメータはラムダ
+
+- 第10回と同じく、割引因子は $\beta$、効用パラメータは $\theta$
+- 「過去の選択が今日の効用に与える効果」＝**状態依存の強さ**には $\lambda$ を使う
+- Euler定数の $\gamma$（第10回のlogsum）と記号がかぶるのを避けるため
+
+::: {.notes}
+- 講義ノート冒頭のcalloutと同じ内容。ノートでは価格係数にβ_pという記法も出てくるが、スライドでは動学ブロックの慣習に合わせてθ_pと書く、と口頭で断る。
+:::
+
+# 状態依存 vs 異質性：似た記述統計は識別ではない {background-color="#1f3552"}
+
+::: {.notes}
+- この節は12分。前半の理論の核心。
+:::
+
+## 状態依存の効用式
+
+消費者 $i$ が期 $t$ にブランドAを買うかどうか。効用を
+
+$$
+u^1_{it}-u^0_{it} = c + \theta_p \, \mathrm{price}_{it} + \lambda \, y_{i,t-1} + \mu_i + \eta_{it}
+$$
+
+- $y_{i,t-1}$：前期にAを買ったかのダミー。$\lambda > 0$ なら**状態依存（state dependence）**
+- $\mu_i$：時間を通じて不変の**個人異質性**（もともとAが好きかどうか）
+- $\eta_{it}$：2つの独立なType I極値ショックの差＝ロジスティック分布
+
+::: {.notes}
+- λ：価格と個人の好みを固定しても、前回の選択が現在の効用を変える。ここでは将来価値の最大化は省いている。
+- ロイヤルティの心理効果・スイッチングコスト・学習効果を全部λに押し込めた縮約形。
+- μ_i はその人固有の「地力」。
+:::
+
+## どちらも「買い続ける」を生む
+
+- $\lambda > 0$（状態依存）：前回買った → 今回も買いやすい
+- $\sigma_\mu$ 大（異質性）：好きな人はいつも買い、嫌いな人はいつも買わない
+
+. . .
+
+観測される結果はどちらも「同じブランドの反復購買」。しかし——
+
+- $\lambda$ の世界：今回の購買が次回を誘発する**追加的な継続経路**がある
+- $\mu_i$ の世界：高い反復購買率は、施策の**増分効果の証拠にならない**
+
+どちらでも投資判断には、施策の因果効果と費用を含む増分NPVが必要。
+
+::: {.notes}
+- 政策含意が正反対になるのに、見た目は同じ。これが今日の前半の識別問題。
+- ここで学生に「どうやって見分ける？」と問いかけてから次へ。
+:::
+
+## 初期条件問題（Heckman 1981）
+
+- 最初に観測する選択を $y_{i0}$、推定対象を後続期 $t=1,\dots,T$ と書く
+- $y_{i0}$ より前の履歴は見えず、観測される $y_{i0}$ 自体も $\mu_i$ と相関しうる
+- **分析者が見始めた時点で、消費者にはすでに歴史がある**
+
+. . .
+
+→ $\lambda$ と $\mu_i$ の識別をさらに難しくする
+
+::: {.notes}
+- Heckman (1981) が定式化。Wooldridge (2005) は初期値と外生変数履歴に条件づけた未観測効果分布をモデル化する。
+:::
+
+## シミュレーション：2つの正反対のDGP
 
 ```{r}
-#| label: dp-run
+#| label: dgp-panel-function
 #| include: false
-dp_result <- solve_dp(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid)
-V_mat       <- dp_result$V
-pstar_mat   <- dp_result$pstar
-lamstar_mat <- dp_result$lamstar
+simulate_panel <- function(N, Tn, burn, lambda, sigma_mu,
+                            price_sd = 0.3, beta_price = -1.0, const = -0.2, seed = 1) {
+  set.seed(seed)
+  mu_i <- rnorm(N, 0, sigma_mu)
+  y_prev <- rep(0, N)
+  y_mat <- matrix(0, N, Tn)
+  price_mat <- matrix(0, N, Tn)
+  total_T <- burn + Tn
+  for (t in 1:total_T) {
+    price_t <- rnorm(N, 0, price_sd)
+    util <- const + beta_price * price_t + lambda * y_prev + mu_i
+    prob <- 1 / (1 + exp(-util))
+    y_t <- as.numeric(runif(N) < prob)
+    if (t > burn) {
+      y_mat[, t - burn] <- y_t
+      price_mat[, t - burn] <- price_t
+    }
+    y_prev <- y_t
+  }
+  list(y = y_mat, price = price_mat, mu = mu_i)
+}
+
+N <- 3000; Tn <- 20; BURN <- 30
+```
+
+```{r}
+#| label: dgp-run
+#| echo: true
+#| output-location: fragment
+# (a) 本物の状態依存のみ / (b) 純粋な異質性のみ
+dgp_a <- simulate_panel(N, Tn, BURN, lambda = 1.1, sigma_mu = 0.0,
+                        const = -0.55, seed = 11)
+dgp_b <- simulate_panel(N, Tn, BURN, lambda = 0.0, sigma_mu = 1.4,
+                        const = -0.20, seed = 12)
+```
+
+- (a)：$\lambda = 1.1$、異質性なし。(b)：$\lambda = 0$、強い異質性（$\sigma_\mu = 1.4$）
+- N = 3,000人 × 20期のパネル。バーンイン期間を回してから記録開始
+- 定数項は全体購買率が揃うように較正（DGP設計者の特権）
+
+::: {.notes}
+- 価格はiidで外生（プロモーションの有無）。今日は内生性を脇に置き、状態依存と異質性の識別だけに集中。
+- バーンイン：初期時点を定常分布に近づける。実データではこの贅沢はできない＝初期条件問題。
+:::
+
+## 集計統計はほぼ区別がつかない
+
+```{r}
+#| label: repeat-stats
+repeat_rate <- function(y) {
+  y_lag <- y[, -ncol(y)]
+  y_now <- y[, -1]
+  p11 <- mean(y_now[y_lag == 1])
+  p10 <- mean(y_now[y_lag == 0])
+  overall <- mean(y)
+  c(overall = overall, p11 = p11, p10 = p10, gap = p11 - p10)
+}
+
+stats_a <- repeat_rate(dgp_a$y)
+stats_b <- repeat_rate(dgp_b$y)
+
+compare_tbl <- rbind(
+  `(a) 本物の状態依存 (lambda=1.1)` = stats_a,
+  `(b) 純粋な異質性 (lambda=0)` = stats_b
+)
+kable(round(compare_tbl, 4),
+      col.names = c("全体購買率", "P(買う|前回買った)", "P(買う|前回買わず)", "持続性ギャップ"))
+```
+
+- 全体購買率も「持続性ギャップ」も、(a)と(b)でほぼ同じ水準
+- まったく違うメカニズムが、**選んだ低次の統計では似て見える**
+
+::: {.notes}
+- P(買う|前回買った) − P(買う|前回買わず) のギャップは、どちらのDGPでも大きくプラス。
+- 「データを見ただけではロイヤルティの存在を主張できない」と言い切る。
+:::
+
+## 記述統計の一致 ≠ 観察的同値
+
+```{r}
+#| label: fig-gap
+#| fig-height: 3.2
+df_gap <- data.frame(
+  dgp = c("(a) 本物の\n状態依存", "(b) 純粋な\n異質性"),
+  gap = c(stats_a["gap"], stats_b["gap"])
+)
+ggplot(df_gap, aes(dgp, gap, fill = dgp)) +
+  geom_col(width = 0.5, show.legend = FALSE) +
+  scale_fill_manual(values = c("#1f77b4", "#d62728")) +
+  labs(title = "持続性ギャップ：2つのDGPでほぼ同じ大きさ",
+       x = NULL, y = "持続性ギャップ") +
+  ylim(0, NA)
+```
+
+::: {.keybox .fragment}
+購買率と1期リピート率だけでは $\lambda$ と $\mu_i$ を分離できない。厳密な**観察的同値**は観測データの同時分布全体が同じことを指し、この図だけでは示していない。
+:::
+
+::: {.notes}
+- 「同じブランドを買い続ける人が多い＝ロイヤルティがある」は、データだけでは正当化できない主張。
+- ここから対策の話へ。
+:::
+
+# naive推定はどう間違えるか {background-color="#1f3552"}
+
+::: {.notes}
+- この節は12分。naive → FEの区別 → Wooldridge型CREの順に進む。
+:::
+
+## 最も素朴な方法：pooled logit
+
+ラグ選択を説明変数に入れ、全 $(i,t)$ をプールして1本のロジットを推定：
+
+$$
+\Pr(y_{it}=1 \mid \mathrm{price}_{it}, y_{i,t-1}) = \Lambda(c + \theta_p \, \mathrm{price}_{it} + \lambda \, y_{i,t-1})
+$$
+
+- $\Lambda(\cdot)$ はロジスティック関数（パラメータの $\lambda$ とは別物）
+- `fixest::feglm()` にクラスタ標準誤差を付けて推定するだけ
+
+::: {.notes}
+- 実務レポートで最もよく見る形。「ラグの係数が有意にプラスだからstate dependenceがある」という主張の型。
+- これがどう間違えるかを次で見る。
+:::
+
+## naive推定を実行する
+
+```{r}
+#| label: build-pooled
+#| include: false
+build_pooled_df <- function(sim) {
+  N <- nrow(sim$y); Tn <- ncol(sim$y)
+  data.frame(
+    id       = rep(1:N, times = Tn - 1),
+    y        = as.vector(sim$y[, -1]),
+    y_lag    = as.vector(sim$y[, -Tn]),
+    price    = as.vector(sim$price[, -1])
+  )
+}
+df_a <- build_pooled_df(dgp_a)
+df_b <- build_pooled_df(dgp_b)
+```
+
+```{r}
+#| label: naive-logit
+#| echo: true
+#| output-location: fragment
+fit_naive_a <- feglm(y ~ price + y_lag, data = df_a,
+                     family = "binomial", cluster = ~id)
+fit_naive_b <- feglm(y ~ price + y_lag, data = df_b,
+                     family = "binomial", cluster = ~id)
 ```
 
 ::: {.fragment}
 
 ```{r}
-#| label: dp-results
-res_df <- data.frame(
-  state = c("残り60日・残り30席（初日・満席）", "残り60日・残り1席",
-            "出発前日・残り30席（全然売れていない）", "出発前日・残り1席"),
-  price = c(pstar_mat[T_period + 1, C_capacity + 1], pstar_mat[T_period + 1, 2],
-            pstar_mat[2, C_capacity + 1], pstar_mat[2, 2])
+#| label: naive-table
+naive_lambda_tbl <- data.frame(
+  DGP = c("(a) 本物の状態依存 (真のlambda=1.1)", "(b) 純粋な異質性 (真のlambda=0)"),
+  lambda_hat = round(c(coef(fit_naive_a)["y_lag"], coef(fit_naive_b)["y_lag"]), 3),
+  se = round(c(se(fit_naive_a)["y_lag"], se(fit_naive_b)["y_lag"]), 3)
 )
-kable(res_df, digits = 1, col.names = c("状態（残り期間・残り座席）", "最適価格"),
-      caption = paste0("backward inductionが返す最適価格（期待総収益 V(T,C)=",
-                       round(V_mat[T_period + 1, C_capacity + 1], 1), "）"))
+kable(naive_lambda_tbl)
 ```
 
 :::
 
-- 同じ「残り60日」でも、席が残り1つなら価格は大きく跳ね上がる
-- 同じ「満席のまま」でも、出発前日なら価格を下げて売り切りにいく
+- DGP (a)：真値1.1近辺を回収（異質性がないので問題ない）
+- DGP (b)：**真の $\lambda$ は0なのに、推定値は1近くの大きなプラス**
 
 ::: {.notes}
-- 「席が減ると高く、期限が近く席が余ると安く」という航空券の直感が、Bellman方程式を解くだけで自動的に出てくる。
-- 絶対額はθ0とαのスケール依存なので意味がない。相対的な動きに注目。
+- (b)の結果が「見せかけの状態依存（spurious state dependence）」。
+- 有意性も高い。有意にプラス＝状態依存あり、ではない。
 :::
 
-## 最適価格ヒートマップ
+## なぜ偽の状態依存が出るのか
 
-```{r}
-#| label: fig-heatmap-price
-#| fig-height: 4.0
-heat_df <- expand.grid(t = 1:T_period, c = 1:C_capacity) %>%
-  rowwise() %>%
-  mutate(price = pstar_mat[t + 1, c + 1]) %>%
-  ungroup()
+- $\mu_i$ が大きい人（もともとAが好き）は、前期も今期も買う確率が高い
+- 分析者は $\mu_i$ を観測できない
+- すると「前期買った」という変数が、**「もともと好きな人だ」というシグナル**（$\mu_i$ の代理変数）として働いてしまう
 
-ggplot(heat_df, aes(x = t, y = c, fill = price)) +
-  geom_tile() +
-  scale_fill_viridis_c(name = "最適価格", option = "magma") +
-  scale_x_continuous(breaks = seq(0, 60, 10)) +
-  labs(x = "残り期間（日）", y = "残り座席数",
-       title = "航空券の最適価格ヒートマップ p*(t, c)")
-```
-
-- 明るい（高価格）：残り期間が長く在庫が少ない領域。暗い（低価格）：期限間近で在庫が潤沢な領域
-- 「期限」と「在庫」という**2つの希少性の圧力**が価格に変換されている
+::: {.warnbox .fragment}
+「ラグ選択の係数がプラスで有意 → state dependenceあり」という報告は、$\lambda > 0$ を識別する**十分な証拠ではない**。$\lambda = 0$ でも簡単に有意なプラスが出る。
+:::
 
 ::: {.notes}
-- 1枚の図に今日のメッセージが凝縮されている。横軸右＝時間がある、縦軸上＝在庫潤沢。したがって高価格の典型は右下、低価格の典型は左上。
-- 実際の航空会社のRMシステムは、この図を毎晩計算し直しているようなもの。
+- y_lag が本来の役割（状態依存）以上の仕事をしてしまう、という直感。
+- 第1回の「予測と因果は別」と同じ構図：y_lagは予測には効くが、その係数は介入効果ではない。
 :::
 
-## bid price：席1つの機会費用
+## 対策(i)：固定効果logitは「どの推定法か」を区別
 
-RM実務の中心概念。「状態 $(t,c)$ で座席を1つ**今売る**ことの機会費用」：
+| 方法 | 短い $T$ での論点 |
+|---|---|
+| 動学logitの個人ダミーMLE | incidental parametersと初期条件 |
+| 静学conditional logit | 固定効果を消せるが、動学版へそのまま流用不可 |
+| 動学線形FE | 非線形でなくてもNickell bias |
+
+::: {.warnbox .fragment}
+バイアスの符号はDGP依存。「FEは必ず逆方向」「線形FEなら常に安全」と覚えない。
+:::
+
+::: {.notes}
+- unconditional dummy MLEとconditional logitを区別する。
+- ラグ従属変数を入れた時点で、静学FEの直感をそのまま持ち込めない。
+:::
+
+## 対策(ii)：Wooldridge型CREの仮定
 
 $$
-b(t,c)=V(t-1,c)-V(t-1,c-1)
+\mu_i=a_0+a_1y_{i0}+a_2\bar p_i+r_i,
+\qquad r_i\mid y_{i0},\mathbf p_i\sim N(0,\sigma_r^2)
 $$
 
-- 売らない枝は次期 $(t-1,c)$、売る枝は次期 $(t-1,c-1)$。その継続価値の差を取る。
-- $V(t,c)-V(t,c-1)$ は「同じ期首で追加1席を持つ価値」であり、今期の販売FOCへ直接入るbid priceとは別。
+- $y_{i0}$ と外生価格履歴で、未観測効果の**条件付き平均**を記述
+- それでも残る $r_i$ が、同じ人の全期間に共通
+- 正規・線形という補助分布と、価格の厳密外生性が仮定
+
+::: {.notes}
+- y0は観測された最初の選択。観測前の履歴そのものではない。
+- pbarはMundlak型の簡略表現。原論文は外生変数履歴への条件づけを扱う。
+:::
+
+## 個人尤度：積のあとに積分
+
+$$
+L_i(\theta)=\int\prod_{t=1}^{T}
+P_{it}(r)^{y_{it}}\{1-P_{it}(r)\}^{1-y_{it}}
+\phi(r;0,\sigma_r^2)\,dr
+$$
+
+1. 求積点 $r_q$ を1つ固定
+2. その人の全期間のlog確率を合計
+3. 求積点を重み付きで足す（Gauss--Hermite）
+4. 最後に個人を足す
+
+::: {.warnbox .fragment}
+$y_{i0}$ と $\bar p_i$ をpooled logitへ足すだけでは、$\sigma_r=0$ と置いている。**残差REを積分して初めてCRE**。
+:::
+
+## CREにも診断が要る
+
+- 求積点数（例：8・12・16）を変えて $\hat\lambda$ が安定するか
+- 正規分布・線形条件付き平均の誤指定に敏感でないか
+- $y_{i0}$ の定義と、価格の厳密外生性が妥当か
+- 多峰性に備え、最適化の初期値を変えて同じ解へ収束するか
+
+::: {.keybox .fragment}
+CREは、**初期値に条件づけた未観測効果の分布を指定し、その残差を尤度で積分するモデル**である。
+:::
+
+## 実証研究：Dubé, Hitsch and Rossi (2010)
+
+- **問い**：スキャンパネルの強い持続性は本物の慣性か、異質性か
+- **モデル**：ランダム係数で異質性を柔軟に許容し、初期条件問題にも対処した構造モデル
+- **発見**：丁寧にコントロールしても**有意な状態依存は残る**。ただしその大きさは、素朴な推定が示す値より**かなり小さい**
+
+::: {.warnbox .fragment}
+ロックイン効果の過大評価は、顧客獲得の値引き投資を過大に正当化する。「一度獲得すればずっと囲い込める」という前提が過大なら、獲得コストの予算上限も過大になる。
+:::
+
+::: {.notes}
+- 「持続性の一部は本物、でも素朴な推定は誇張する」という整理。今日のシミュレーションの構図を実データで確認した研究。
+- Guadagni and Little (1983) のロイヤルティ変数（第2回で紹介）が実は未解決の問いだった、という歴史もノートにある。
+:::
+
+## 一度買ってもらうと、その後も買うか
+
+同じ好みの分布で、初期の購入状態だけを変える。
 
 ```{r}
-#| label: fig-bidprice
-#| fig-height: 3.4
-bid_price_df <- expand.grid(t = 1:T_period, c = 1:C_capacity) %>%
-  rowwise() %>%
-  # Rの行tは数式の時点t-1。したがってV(t-1,c)-V(t-1,c-1)
-  mutate(bid_price = V_mat[t, c + 1] - V_mat[t, c]) %>%
-  ungroup()
-
-ggplot(bid_price_df, aes(x = t, y = c, fill = bid_price)) +
-  geom_tile() +
-  scale_fill_viridis_c(name = "bid price", option = "viridis") +
-  scale_x_continuous(breaks = seq(0, 60, 10)) +
-  labs(x = "残り期間（日）", y = "残り座席数",
-       title = "座席1つの機会費用（bid price）")
+#| label: state-intervention
+#| echo: false
+#| fig-cap: "同じ好みの分布で初期の購入状態だけを変える。異質性だけのモデルでは、以後の購入確率は変わらない。"
+mu_grid <- qnorm((seq_len(4000) - 0.5) / 4000)
+state_effect <- function(lambda, sigma_mu, const, label) {
+  p0 <- plogis(const + sigma_mu * mu_grid)
+  p1 <- plogis(const + lambda + sigma_mu * mu_grid)
+  data.frame(period = 1:8,
+    effect = vapply(1:8, function(h) mean((p1 - p0)^h), numeric(1)),
+    model = label)
+}
+state_cf <- rbind(
+  state_effect(1.1, 0, -0.55, "状態依存あり"),
+  state_effect(0, 1.4, -0.20, "固定的な異質性のみ")
+)
+ggplot(state_cf, aes(period, effect, color = model)) +
+  geom_line(linewidth = 0.9) + geom_point(size = 2) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = 1:8) +
+  labs(x = "初期状態を変えた後の期", y = "購入確率の差", color = NULL) +
+  theme(legend.position = "top")
 ```
+
+::: {.notes}
+異質性だけなら、買った人を観測すると予測は変わるが、同じ人の購入状態を変えても次の購入確率は変わらない。ここでは価格を0に固定し、初期状態以外の条件を揃えている。クーポン費用などは別途必要。
+:::
+
+# 状態変数のカタログ {background-color="#1f3552"}
+
+::: {.notes}
+- この節は6分。前半と後半をつなぐ橋。
+:::
+
+## 「状態」に何を取るか：同じ枠組みのバリエーション
+
+| 状態変数 | 何を捉えるか | 代表的な研究 |
+|---|---|---|
+| 前回の選択 | ロイヤルティ・慣性 | Dubé, Hitsch and Rossi (2010) |
+| 品質についての信念 | 使ってみて分かる学習 | Erdem and Keane (1996) |
+| 参照価格（価格の記憶） | 基準からのズレへの反応 | 行動経済学的モデル |
+| 在庫水準（後半の主役） | 買いだめ・購買タイミング | Hendel and Nevo (2006) |
+| 累積使用経験 | スイッチングコストそのもの | 携帯・保険の乗り換え研究 |
+
+::: {.notes}
+- どの変数を状態として扱うか、という点は共通する。さらに将来を考慮する意思決定モデルに進む場合には、第9回のBellman方程式を使う。
+:::
+
+## 学習と参照価格：頭の中が状態になる
+
+- **Erdem and Keane (1996)**：消費者は品質を完全には知らず、使用経験からベイズ更新
+  - 状態＝頭の中の**品質の事後分布**（平均と分散）
+  - お試しプロモーションには「値引き効果」と別に**「情報を得させる効果」**がある
+- **参照価格**：過去に見た価格の記憶が状態。絶対水準より「基準からの乖離」に反応する
+
+::: {.notes}
+- Zurcherの走行距離（物理的な状態）に対し、こちらは頭の中の信念という抽象的な状態。それでも数学は同じ。
+:::
+
+## ビジネスの現場で：解約率が低い、は自慢になるか
+
+サブスク・携帯キャリアの「解約率が低い」を見て「ロイヤルティが高い」と言うのは早計。
+
+- **本物のスイッチングコスト**：手続きの手間・学習コスト → 乗り換え反応を弱めるメカニズム
+- **異質性**：もともと乗り換えに興味のない層 → 観測された安定だけで競合参入への反応はわからない
 
 . . .
 
-条件付き購買確率を $s(p)$ とすれば、内部解のFOCは
-
-$$
-p^*(t,c)=b(t,c)+\frac{1}{\alpha\{1-s(p^*(t,c))\}}.
-$$
-
-bid priceを限界費用の位置へ入れた**新しい固定点**であり、「静学最適価格＋bid price」という単純な足し算ではない。
+第10回の「解約金のあるサブスク解約」（契約残期間という状態）と直結する論点。
 
 ::: {.notes}
-- bid priceが高い＝「今この席を安売りすると、後で高く売れるチャンスを逃す」。在庫潤沢なら小さくなりやすい。
-- peak-load pricingの容量の機会費用と根っこが同じ、という関係を確認。
+- 前半の識別問題が、契約型ビジネスのKPI解釈にそのまま効くという例。
+- ここで頭を切り替えて後半（買いだめ）へ。
 :::
 
-## 価格ルールを動かす：予約パスのシミュレーション
+# 買いだめとセール：在庫モデル {background-color="#1f3552"}
+
+::: {.notes}
+- この節は12分。後半の数値例。第9回のDPを消費者の在庫問題で再演する。
+:::
+
+## 在庫モデルの直感
+
+在庫を持てる財（洗剤・缶詰・トイレットペーパー）の購買：
+
+- 通常価格 → 必要な分だけ、その都度買う（just-in-time）
+- **セール** → 「今のうちに多めに買っておこう」＝**買いだめ（stockpiling）**
+
+. . .
+
+第10回との対応：
+
+- 状態 $x$：走行距離 → **在庫水準**
+- 行動 $a$：交換する/しない → **今期の購入量**
+- Zurcherは $x$ が増えるほど維持費がかさむ。消費者は $x$ が減るほど欠品リスクが高まる
+
+::: {.notes}
+- まさに第10回の枠組みそのもの、と繰り返す。
+- 違い：不確実性が行動固有のGumbelショックではなく「今週セールが来るか」という外生的な価格プロセス。政策関数は決定論的になる。
+:::
+
+## モデルの部品
+
+- 状態：在庫 $x \in \{0, 1, \ldots, 5\}$。行動：購入量 $a \in \{0, 1, 2, 3\}$
+- 価格：通常価格、または確率 1/8 でセール（25%引き）
+- フロー効用（場合分けは箇条書きで）：
+  - 消費機会が来て在庫があれば、消費から効用 $u_c$
+  - 購入コスト：価格 × 購入量
+  - 保有コスト：期末在庫に比例（保管・鮮度劣化）
+  - 欠品ペナルティ：消費機会があるのに在庫ゼロ
+
+. . .
+
+$$
+V(x) = E_p\left[ \max_{a} \left( \bar{u}(x, a, p) + \beta \, E\left[ V(x') \mid x, a, p \right] \right) \right]
+$$
+
+::: {.notes}
+- barが付いたuは消費機会の実現について期待を取ったフロー効用。
+- β = 0.96。第9回と同じ価値関数反復（VFI）で解く。
+:::
+
+## 1期の順番を固定する
+
+1. 期首在庫 $x$ と価格 $p$ を観測
+2. 購入量 $a$ を選び、購入後在庫は $x+a$
+3. 確率 $q(x+a)$ で消費機会が来る
+4. 在庫があれば1単位消費、なければ**この枝だけ**欠品損失
+5. 期末在庫 $x'$ を次期へ渡す
+
+::: {.warnbox .fragment}
+消費機会が来なかった枝には、欠品ペナルティを入れない。
+:::
+
+## DPを解く：政策関数が「買いだめ」を語る
 
 ```{r}
-#| label: fig-booking-paths
-#| fig-height: 3.8
-simulate_booking_path <- function(seed, T_period, C_capacity, pstar_mat, lamstar_mat) {
-  set.seed(seed)
-  c_remain <- C_capacity
-  t_remain <- T_period
-  path <- data.frame(day = integer(0), price = numeric(0))
-  day <- 0
-  while (t_remain >= 1 && c_remain >= 1) {
-    day <- day + 1
-    p   <- pstar_mat[t_remain + 1, c_remain + 1]
-    lam <- lamstar_mat[t_remain + 1, c_remain + 1]
-    path <- rbind(path, data.frame(day = day, price = p))
-    if (runif(1) < lam) c_remain <- c_remain - 1
-    t_remain <- t_remain - 1
+#| label: inventory-dp
+#| include: false
+Xmax <- 5; Amax <- 3
+beta_dp <- 0.96
+u_consume <- 3.0
+c_hold <- 0.12
+stockout_cost <- 2.0
+p_regular <- 1.00
+p_sale <- 0.75
+sale_prob <- 1/8
+q_base <- 0.6; q_slope <- 0.03
+
+q_of_x <- function(x) pmin(q_base + q_slope * x, 0.95)
+
+states <- 0:Xmax
+actions <- 0:Amax
+
+expected_flow_continuation <- function(x, a, p, V) {
+  post <- x + a
+  q <- q_of_x(post)
+  val_consume <- {
+    consumption <- as.numeric(post >= 1)
+    end_inv <- post - consumption
+    cost <- p * a + c_hold * end_inv
+    benefit <- if (post >= 1) u_consume else -stockout_cost
+    benefit - cost + beta_dp * V[end_inv + 1]
   }
-  path
+  val_noconsume <- {
+    end_inv <- post
+    cost <- p * a + c_hold * end_inv
+    -cost + beta_dp * V[end_inv + 1]
+  }
+  q * val_consume + (1 - q) * val_noconsume
 }
 
-paths_list <- lapply(1:4, function(i) {
-  p <- simulate_booking_path(30000 + i, T_period, C_capacity, pstar_mat, lamstar_mat)
-  p$path_id <- factor(i)
-  p
-})
-paths_df <- bind_rows(paths_list)
+solve_inventory_dp <- function(sale_prob_arg = sale_prob, tol = 1e-10, maxit = 3000) {
+  V <- rep(0, Xmax + 1)
+  prices <- c(p_regular, p_sale)
+  probs_price <- c(1 - sale_prob_arg, sale_prob_arg)
+  policy <- matrix(0L, 2, Xmax + 1)
+  for (it in 1:maxit) {
+    pol_new <- matrix(0L, 2, Xmax + 1)
+    for (pi_idx in 1:2) {
+      p <- prices[pi_idx]
+      for (xi in seq_along(states)) {
+        x <- states[xi]
+        best_val <- -Inf; best_a <- 0
+        for (a in actions) {
+          if (x + a > Xmax) next
+          val <- expected_flow_continuation(x, a, p, V)
+          if (val > best_val) { best_val <- val; best_a <- a }
+        }
+        pol_new[pi_idx, xi] <- best_a
+      }
+    }
+    V_new <- numeric(Xmax + 1)
+    for (xi in seq_along(states)) {
+      x <- states[xi]
+      v_x <- 0
+      for (pi_idx in 1:2) {
+        a <- pol_new[pi_idx, xi]
+        v_x <- v_x + probs_price[pi_idx] * expected_flow_continuation(x, a, prices[pi_idx], V)
+      }
+      V_new[xi] <- v_x
+    }
+    err <- max(abs(V_new - V))
+    V <- V_new; policy <- pol_new
+    if (err < tol) break
+  }
+  list(V = V, policy = policy, iters = it)
+}
 
-ggplot(paths_df, aes(x = day, y = price, color = path_id)) +
+dp_sol <- solve_inventory_dp()
+```
+
+```{r}
+#| label: policy-print
+#| echo: true
+#| output-location: fragment
+# 行 = 価格の状態、列 = 在庫 x = 0..5 のときの最適購入量 a*(x)
+rbind(regular = dp_sol$policy[1, ], sale = dp_sol$policy[2, ])
+```
+
+- 通常価格：在庫ゼロなら1単位だけ（just-in-time）
+- セール価格：在庫が少ないと**多めに買う**＝買いだめ
+- 在庫が多いと、セールでもこれ以上は買わない（保有コストとのトレードオフ）
+
+::: {.notes}
+- 価値関数の最大更新幅が許容誤差（tol=1e-10）以下になるまで反復する。コードの本体はノート参照。
+- 「際限なく買いだめしない」のがポイント。パントリーの大きさと保有コストが上限を作る。
+:::
+
+## 政策関数の図
+
+```{r}
+#| label: fig-policy
+#| fig-height: 3.8
+df_policy <- data.frame(
+  inventory = rep(states, 2),
+  purchase  = c(dp_sol$policy[1, ], dp_sol$policy[2, ]),
+  price_type = rep(c("通常価格", "セール価格"), each = length(states))
+)
+ggplot(df_policy, aes(inventory, purchase, color = price_type, shape = price_type)) +
   geom_line(linewidth = 0.9) +
-  geom_point(size = 1.1) +
-  labs(x = "販売開始からの日数", y = "提示価格",
-       title = "予約パスに沿った価格の推移（シミュレーション4本）", color = "パスID")
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("通常価格" = "grey50", "セール価格" = "#d62728")) +
+  labs(title = "在庫DPの最適政策関数",
+       x = "現在の在庫水準 x", y = "最適購入量", color = NULL, shape = NULL) +
+  theme(legend.position = "top")
 ```
 
-- **同じ価格ルール**から出発しても、需要の実現次第で価格の軌道は変わる
-- ブッキングカーブを眺めながら日々価格を微調整する、RM実務の日常の姿
-
-::: {.notes}
-- 売れ行きが良い→在庫が早く減る→価格が早めに上がる。売れ行きが悪い→価格が抑えられたまま。
-- 「航空券の価格が毎日違う」のはルールが変わっているのではなく、状態が変わっている。
+::: {.keybox .fragment}
+「買いだめ」は非合理な行動ではなく、**forward-lookingな消費者の最適政策関数**そのもの。第10回のZurcherのS字の交換方針と同じ身分の対象である。
 :::
 
-## 動的価格は固定価格よりどれだけ得か
+::: {.notes}
+- 赤い線（セール）が上に持ち上がっている分が買いだめの強さ。
+- 宿題：保有コストc_holdを動かすとこの線がどう動くか。
+:::
+
+# スパイクとdip・短期 vs 長期弾力性 {background-color="#1f3552"}
+
+::: {.notes}
+- この節は12分。今日の後半の核心＝静学推定の失敗を数値で見せる。
+:::
+
+## 多数の消費者を集計する
+
+- 政策関数に従う **10,000世帯**をシミュレーションし、週次の販売数量系列を作る
+- 孤立したセールイベント（**10週目だけセール**）を挟み、前後の売上を見る
+
+```{r}
+#| label: calendar-sim
+#| include: false
+simulate_calendar <- function(N_hh, Tn, sale_bool, policy, seed = 1, burn_in = 120) {
+  set.seed(seed)
+  x <- rep(0L, N_hh)
+  for (t in 1:burn_in) {
+    is_sale <- runif(1) < sale_prob
+    a <- if (is_sale) policy[2, x + 1] else policy[1, x + 1]
+    post <- x + a
+    q <- q_of_x(post)
+    occ <- runif(N_hh) < q
+    consumption <- as.integer(occ & post >= 1)
+    x <- post - consumption
+  }
+  units_sold <- numeric(Tn)
+  for (t in 1:Tn) {
+    on_sale <- sale_bool[t]
+    a <- if (on_sale) policy[2, x + 1] else policy[1, x + 1]
+    units_sold[t] <- sum(a)
+    post <- x + a
+    q <- q_of_x(post)
+    occ <- runif(N_hh) < q
+    consumption <- as.integer(occ & post >= 1)
+    x <- post - consumption
+  }
+  units_sold
+}
+
+N_hh <- 10000
+sale_bool_event <- rep(FALSE, 25); sale_bool_event[10] <- TRUE
+units_event <- simulate_calendar(N_hh, 25, sale_bool_event, dp_sol$policy, seed = 42)
+
+baseline <- mean(units_event[6:9])
+df_event <- data.frame(week = 6:19, units = units_event[6:19]) %>%
+  mutate(is_sale_week = week == 10)
+```
+
+各世帯は在庫を見て、通常価格なら通常の政策、セールなら買いだめの政策に従う。
+
+::: {.notes}
+- バーンインで在庫の分布を定常に近づけてから記録。
+- 「1人の政策関数 → 市場の週次データ」という集計のステップ。POSデータの生成過程をモデルから作っている。
+:::
+
+## セールスパイクと post-promotion dip
+
+```{r}
+#| label: fig-spike-dip
+#| fig-height: 4.0
+ggplot(df_event, aes(week, units)) +
+  geom_col(aes(fill = is_sale_week)) +
+  geom_hline(yintercept = baseline, linetype = "dashed", color = "grey40") +
+  scale_fill_manual(values = c("TRUE" = "#d62728", "FALSE" = "#1f77b4"), guide = "none") +
+  labs(title = "在庫モデルから生成された週次販売数量",
+       subtitle = "赤 = セール週。直後の数週間、販売がベースラインを下回る（post-promotion dip）",
+       x = "週", y = "販売数量（単位）")
+```
+
+- セール週に**スパイク**、直後に**dip**：買いだめがあると生じうる形
+- 買いだめした消費者が、しばらく在庫を消費するだけで買いに来ない
+
+::: {.notes}
+- dipは数週間かけてベースラインへ戻る。
+- この形をモデルなしで見せられても、もう「新規需要の創出」とは即断できないはず。
+:::
+
+## ビジネスの現場で：dipだけで成否を決めない
+
+> 「セール直後に売上が落ちた。セールの効果はマイナスだったのでは？」
+
+- dipは買いだめによる需要の前倒しと**整合的**だが、それ自体は成功の証拠ではない
+- 十分な観測窓で、無施策の反実仮想に対する**増分の累積数量・売上・粗利**で判断する
+
+::: {.notes}
+- 観測窓を短く切ると、スパイクとdipのどちらか一方だけを拾う。無施策の比較対象も必要。
+- 「効果検証の観測ウィンドウをどう切るか」という実務論点でもある。
+:::
+
+## 短期弾力性と長期弾力性は別物
+
+- **短期弾力性**：今週だけの価格変化に対する、**今週の**数量対数変化の比
+- **長期弾力性**：**恒久的な**価格レジーム間の、定常数量対数変化の比
+
+大きな離散変化では、どちらも $\log(Q_1/Q_0)/\log(P_1/P_0)$ で測り、log-log回帰係数と尺度をそろえる。
+
+. . .
+
+買いだめが強い財では、この2つは大きく乖離する：
+
+- 短期：セールに反応した買いだめ分が、まるごと数量増として観測される
+- 長期：**1人が消費できる量には上限がある**。恒久値下げは総消費をほぼ増やさない
+
+::: {.notes}
+- 乖離は買いだめを示唆するが、学習や調整費用でも生じうるので、それ単独で識別はできない。
+:::
+
+## 3つの対象を混ぜない
+
+| 対象 | 変えるもの | 消費者の政策関数 |
+|---|---|---|
+| 短期弾力性 | 今週だけの不意打ち価格 | 基準レジームの政策 |
+| 静学回帰係数 | 実現した一時的セールと当週数量 | データから回帰 |
+| 長期弾力性 | 恒久的な価格レジーム | **各レジームでDPを解き直す** |
+
+::: {.keybox .fragment}
+「ずっとセール」と知る消費者に、基準のセール確率で解いた政策関数を使わせてはいけない。
+:::
+
+::: {.notes}
+- ノートは3つを同じRコードで計算する。倍率は較正依存なので固定値として暗記しない。
+:::
+
+## 静学推定はどう間違えるか
+
+週次の価格と数量に log-log 回帰 →「価格弾力性」を報告——実務の定番だが：
+
+- 静学回帰は「価格が動いた週に何が起きたか」しか見ていない＝**実質的に短期の反応**
+- それを恒久的な値下げの試算に使うと、一時的な購入の前倒しまで長期の需要増と数えてしまう
+
+::: {.keybox .fragment}
+在庫を持てる財では、セールで増えた購入の一部は**将来の購入の前倒し**である。一時的なセールへの反応を恒久的な値下げへの反応と読むと、**この例では長期の反応を過大評価する**。大きさや方向は、モデルと比較する価格変化に依存する。
+:::
+
+::: {.notes}
+- 今回のQuiz 11の設問3（将来を考えた交換判断を近視眼的なモデルで推定する場合）と同じ構図：動学を無視したモデルは、動学が生んだデータの勾配を別のパラメータに押し付ける。
+- 反応の違いは、保存性、在庫費用、消費量の価格反応、消費者の価格予想によって変わる。
+:::
+
+## 実証研究：Hendel and Nevo (2006)
+
+- **問い**：洗濯用洗剤のようなストック可能財で、在庫行動を無視した需要推定は何をどれだけ見誤るか
+- **データ**：米国の洗剤カテゴリの世帯スキャンパネル
+- **モデル**：消費者がセールを見越して購買タイミングを最適化する動学的需要モデル（今日のRシミュの本格版）
+- **発見**：この研究の洗剤データでは、在庫行動を無視した静学モデルが価格反応を大きく推定する。短期の購入増を、新たな消費量の増加と区別する必要がある
+
+::: {.notes}
+- 今日のシミュレーションはこの論文の考え方のレクチャースケール再現。
+- 関連：Erdem, Imai and Keane (2003) は将来価格の不確実性への期待形成まで組み込んだ版（ノート参照）。
+:::
+
+# 価格差別と反実仮想 {background-color="#1f3552"}
+
+::: {.notes}
+- この節は8分。状態依存の識別が価格戦略の合理性判断に直結する、という締め。
+:::
+
+## Pigouの「次数」とVarianによる整理
+
+- **1次**：各消費者の支払意思額をそのまま個別請求（理想形、ほぼ不可能）
+- **2次**：メニューを自分で選ばせる（大容量割引、松竹梅プラン）
+- **3次**：観測可能な属性でグループ分け（学生割・シニア割・地域価格）
+
+. . .
+
+購買履歴ベース価格は設計次第：粗い履歴グループなら3次に近く、個人別予測WTPへ合わせるならpersonalized pricing（1次への近似）に近い。
+
+::: {.notes}
+- 1次・2次・3次という名称はPigouに由来。Varian (1989)は現代的な産業組織論として整理。
+:::
+
+## 履歴に基づく価格差別：先に補助、後で回収
+
+初月無料・乗り換え割引・休眠顧客への「お帰りなさいクーポン」——すべて**過去の行動（状態）を見て価格を変える**動学的価格戦略の最も単純な形。
+
+本物のスイッチングコスト（$\lambda > 0$）があるなら：
+
+. . .
+
+> まず補助金を払って獲得し、後で（スイッチングコストに守られて）回収する
+
+- $\lambda$ は将来の継続購買を決める重要な入力の1つ。ただし、戦略の採算は因果的な獲得増・獲得費用・将来マージン・ベースライン継続率・離脱・競争との**増分NPV**で決まる
+
+::: {.notes}
+- 正の$\lambda$だけでは投資を正当化できない。値引きが本当に獲得を増やすか、その増分便益が費用を上回るかを同時に確認する。
+- Amazonの価格実験騒動（履歴ベース価格への消費者の反発）という公平性・炎上リスクの論点もノートにある。
+:::
+
+## 反実仮想：セール頻度を2倍にしたら
 
 ::: {.fragment}
 
 ```{r}
-#| label: fixed-vs-dynamic
-evaluate_fixed_price <- function(p, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  lam <- purchase_prob(p, theta0, alpha, lambda_bar)
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      W[t + 1, c + 1] <- lam * (p + W[t, c]) + (1 - lam) * W[t, c + 1]
-    }
-    W[t + 1, 1] <- 0
-  }
-  W[T_period + 1, C_capacity + 1]
-}
-
-fixed_p_grid <- seq(1, 350, length.out = 80)
-fixed_revenues <- sapply(fixed_p_grid, evaluate_fixed_price,
-                         T_period = T_period, C_capacity = C_capacity,
-                         theta0 = theta0, alpha = alpha, lambda_bar = lambda_bar)
-
-best_fixed_p   <- fixed_p_grid[which.max(fixed_revenues)]
-best_fixed_rev <- max(fixed_revenues)
-dynamic_rev    <- V_mat[T_period + 1, C_capacity + 1]
-lift_pct <- 100 * (dynamic_rev - best_fixed_rev) / best_fixed_rev
-
-comparison_df <- data.frame(
-  hoshiki = c("最適固定価格", "動的価格（DP最適）"),
-  kakaku  = c(as.character(round(best_fixed_p, 1)), "状態に応じて変動"),
-  shueki  = c(round(best_fixed_rev, 1), round(dynamic_rev, 1))
-)
-kable(comparison_df, col.names = c("方式", "価格の目安", "期待収益"),
-      caption = "固定価格 vs 動的価格の期待収益比較")
-cat("動的価格による収益リフト:", round(lift_pct, 2), "%\n")
-```
-
-:::
-
-. . .
-
-このrenderでのリフトは **`r round(lift_pct, 2)`%**。これは現在のパラメータと価格グリッドで再計算した値で、一般に固定された数字ではない。
-
-::: {.notes}
-- 固定価格の評価はmaxを取らないだけの同じ再帰式。
-- 「え、それだけ？」という反応が正しい。次のスライドでその理由と含意。
-:::
-
-## なぜリフトは「意外と小さい」のか
-
-- Gallego and van Ryzin (1994)：一般需要について決定論的問題から収益上界を作り、期待販売量が大きくなる極限で単純な固定価格政策が漸近最適になることを証明
-- 動的価格が本当に光るのは：
-  - 需要の**不確実性**が大きいとき
-  - 在庫が需要に対して**極端に逼迫・過剰**で、実現した売れ行きへの適応価値が大きいとき
-
-::: {.keybox .fragment}
-「うちの事業にRMを入れる価値があるか」の判断軸は、**需要の変動性**と**在庫の逼迫度**。この2つが穏やかなら、良い固定価格で十分なことも多い。
-:::
-
-::: {.notes}
-- RM導入プロジェクトの費用対効果を見積もる実務的な判断基準として使える。
-- この論文はRMという実務分野の理論的支柱。今日のモデルはその最小構成版。
-:::
-
-## 実証研究コーナー：Williams (2022)
-
-- **問い**：航空会社の動的価格は、需要ショックと到着時点によるWTP変化を通じて厚生をどう変えるか
-- **データ・戦略**：flight-level dataで両方の価格調整源を含むモデルを推定し、期間中の価格を一律にする反実仮想と比較
-- **発見**：一律価格との比較で、動的価格は早く到着するレジャー客を利し、遅く到着するビジネス客には座席を残す一方で高価格を課す。市場を集計すると厚生は高いが、個別市場での符号は価格変動の源泉に依存
-
-. . .
-
-第7回の「誰への、どの施策か」に今日の「いつ・どの状態で」を加えると、「誰が得をして誰が損をするか」まで問える。
-
-::: {.notes}
-- 企業視点（収益最大化）だけでなく厚生の視点を持ち込んだ、コース終盤にふさわしい統合的な研究。
-- Williams (2022), *Econometrica* 90(2), 831–858, DOI 10.3982/ECTA16180。反実仮想シミュレーションという構造推定の王道の使い方でもある。
-:::
-
-# 推定から最適化へ {background-color="#1f3552"}
-
-::: {.notes}
-- この節は13分。需要の推定と価格の選択をつなぐ数値例。
-:::
-
-## パイプライン：需要推定の誤差はどこへ行くか
-
-コース前半（需要推定）と今日（最適化）を1本につなぐ：
-
-1. 真の $(\theta_0,\alpha)$ から生成された予約データで、$(\hat\theta_0,\hat\alpha)$ を**最尤推定**（第2回の再演）
-2. $(\hat\theta_0,\hat\alpha)$ を真値だと思い込んで、backward inductionで価格政策 $\hat p^*(t,c)$ を作る
-3. その政策を**真のモデル**の上で走らせ、期待収益を評価する
-
-::: {.keybox .fragment}
-**需要推定の誤差は、消えてなくなるのではなく、価格政策の収益ロスという「金額」に変換される。**
-:::
-
-::: {.notes}
-- ここからがコース総括の実質的な開始。「推定の質がお金に変わる」を数値で見せる。
-- 実務のML/計量パイプラインそのもの：推定モジュールの誤差が意思決定モジュールを通って損益に届く。
-:::
-
-## Step 1：価格実験データからMLE
-
-```{r}
-#| label: pipeline-funcs
-#| include: false
-price_menu <- c(90, 110, 130, 150, 170)
-
-generate_booking_data <- function(seed, T_period, C_capacity, theta0, alpha, lambda_bar, price_menu) {
-  set.seed(seed)
-  c_remain <- C_capacity
-  prices_obs   <- numeric(0)
-  purchase_obs <- numeric(0)
-  for (t in T_period:1) {
-    if (c_remain == 0) break
-    p <- sample(price_menu, 1)
-    arrived <- runif(1) < lambda_bar
-    if (arrived) {
-      u <- theta0 - alpha * p
-      purchased <- as.numeric(runif(1) < 1 / (1 + exp(-u)))
-      prices_obs   <- c(prices_obs, p)
-      purchase_obs <- c(purchase_obs, purchased)
-      if (purchased == 1) c_remain <- c_remain - 1
-    }
-  }
-  list(prices = prices_obs, purchase = purchase_obs)
-}
-
-sigmoid <- function(x) 1 / (1 + exp(-x))
-
-fit_logit_newton <- function(prices, purchase, theta_init = c(0, 0.01), max_iter = 100, tol = 1e-10) {
-  X <- cbind(1, -prices)
-  theta <- theta_init
-  for (it in 1:max_iter) {
-    u     <- as.vector(X %*% theta)
-    p_hat <- sigmoid(u)
-    grad  <- as.vector(t(X) %*% (purchase - p_hat))
-    W     <- p_hat * (1 - p_hat)
-    H     <- -t(X * W) %*% X
-    theta_new <- theta - solve(H, grad)
-    if (max(abs(theta_new - theta)) < tol) {
-      theta <- theta_new
-      break
-    }
-    theta <- theta_new
-  }
-  list(theta = theta, n_iter = it)
-}
-
-booking_data <- generate_booking_data(20265, T_period, C_capacity, theta0, alpha, lambda_bar, price_menu)
-```
-
-複数の価格水準をランダムに割り当てた予約データ（1シーズン分）から、ロジットを自作ニュートン法で推定する。
-
-```{r}
-#| label: pipeline-mle
-#| echo: true
-#| output-location: fragment
-mle_result <- fit_logit_newton(booking_data$prices, booking_data$purchase)
-const_hat <- mle_result$theta[1]
-alpha_hat <- mle_result$theta[2]
-cat("真の (theta0, alpha):", theta0, alpha, "\n")
-cat("推定 (theta0_hat, alpha_hat):", round(const_hat, 3), round(alpha_hat, 4), "\n")
-```
-
-- データは1シーズン分（数十観測）しかない → $(\hat\theta_0,\hat\alpha)$ の双方に推定誤差が乗る
-
-::: {.notes}
-- ロジットの対数尤度は大域的に凹なので、解析的な勾配・ヘシアンを使うニュートン法が安定して速い（第2回のoptimの発展形）。
-- データ生成・推定関数の中身はノート参照。ここでは結果に集中。
-:::
-
-## Step 2-3：推定政策を真のモデルで評価
-
-```{r}
-#| label: pipeline-evaluate
-#| include: false
-dp_hat <- solve_dp(T_period, C_capacity, const_hat, alpha_hat, lambda_bar, p_grid)
-pstar_hat <- dp_hat$pstar
-
-evaluate_policy_on_true_model <- function(pstar_policy, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      p <- pstar_policy[t + 1, c + 1]
-      lam_true <- purchase_prob(p, theta0, alpha, lambda_bar)
-      W[t + 1, c + 1] <- lam_true * (p + W[t, c]) + (1 - lam_true) * W[t, c + 1]
-    }
-    W[t + 1, 1] <- 0
-  }
-  W[T_period + 1, C_capacity + 1]
-}
-
-revenue_true_policy <- V_mat[T_period + 1, C_capacity + 1]
-revenue_hat_policy  <- evaluate_policy_on_true_model(pstar_hat, T_period, C_capacity, theta0, alpha, lambda_bar)
-revenue_loss <- revenue_true_policy - revenue_hat_policy
-```
-
-```{r}
-#| label: pipeline-loss
-loss_df <- data.frame(
-  seisaku = c("真の需要パラメータで作った政策", "推定需要パラメータで作った政策"),
-  shueki  = c(round(revenue_true_policy, 1), round(revenue_hat_policy, 1))
-)
-kable(loss_df, col.names = c("政策", "真のモデル上での期待収益"),
-      caption = "推定誤差が生む収益ロス")
-cat("収益ロス:", round(revenue_loss, 1),
-    "（真の収益の", round(100 * revenue_loss / revenue_true_policy, 2), "%）\n")
-```
-
-- $(\hat\theta_0,\hat\alpha)$ がずれる → 政策 $\hat p^*(t,c)$ がずれる → 収益が目減りする
-- ただし1回だけでは「たまたま」かもしれない → モンテカルロへ
-
-::: {.notes}
-- 評価は「推定政策の価格」を「真の購買確率」に通す再帰式。政策と評価モデルを分離するのがポイント。
-- ターゲティングの回（第7回）でやった「政策の価値を別のデータで評価する」発想と同型。
-:::
-
-## モンテカルロ：誤差の分布が収益ロスの分布に変わる
-
-```{r}
-#| label: mc-pipeline
-#| include: false
-n_mc <- 100
-theta0_hat_vec   <- rep(NA_real_, n_mc)
-alpha_hat_vec    <- rep(NA_real_, n_mc)
-revenue_loss_vec <- rep(NA_real_, n_mc)
-
-for (m in 1:n_mc) {
-  bd <- generate_booking_data(10000 + m, T_period, C_capacity, theta0, alpha, lambda_bar, price_menu)
-  if (length(bd$prices) < 5 || sd(bd$prices) < 1e-8) {
-    next
-  }
-  fit_m <- fit_logit_newton(bd$prices, bd$purchase)
-  a_hat_m <- fit_m$theta[2]
-  c_hat_m <- fit_m$theta[1]
-  theta0_hat_vec[m] <- c_hat_m
-  alpha_hat_vec[m] <- a_hat_m
-  if (!is.finite(c_hat_m) || !is.finite(a_hat_m) || a_hat_m <= 0 || a_hat_m > 1) {
-    next
-  }
-  dp_m <- solve_dp(T_period, C_capacity, c_hat_m, a_hat_m, lambda_bar, p_grid)
-  rev_m <- evaluate_policy_on_true_model(dp_m$pstar, T_period, C_capacity, theta0, alpha, lambda_bar)
-  revenue_loss_vec[m] <- revenue_true_policy - rev_m
-}
-
-mc_df <- data.frame(theta0_hat = theta0_hat_vec,
-                    alpha_hat = alpha_hat_vec,
-                    revenue_loss = revenue_loss_vec) %>%
-  filter(!is.na(revenue_loss))
-
-mc_parameter_summary <- data.frame(
-  parameter = c("theta0", "alpha"),
-  truth = c(theta0, alpha),
-  mean = c(mean(mc_df$theta0_hat), mean(mc_df$alpha_hat)),
-  sd = c(sd(mc_df$theta0_hat), sd(mc_df$alpha_hat))
-)
-```
-
-```{r}
-#| label: fig-mc-pipeline
+#| label: fig-double-freq
 #| fig-height: 3.7
-p1 <- ggplot(mc_df, aes(x = alpha_hat)) +
-  geom_histogram(bins = 25, fill = "steelblue", alpha = 0.8) +
-  geom_vline(xintercept = alpha, linetype = "dashed", color = "firebrick") +
-  labs(x = expression(hat(alpha)), y = "頻度", title = "alpha_hatの標本分布")
-
-p2 <- ggplot(mc_df, aes(x = revenue_loss)) +
-  geom_histogram(bins = 25, fill = "darkorange", alpha = 0.8) +
-  labs(x = "収益ロス（真の政策の収益との差）", y = "頻度", title = "収益ロスの分布")
-
-p1 + p2
-```
-
-- $(\hat\theta_0,\hat\alpha)$ の同時推定誤差が、DPを通じて収益ロスへ**非線形に変換**される
-- 左の $\hat\alpha$ は同時分布の一つの周辺分布であり、右図と一対一対応するわけではない
-- 右の分布は右に長い裾：たいていはそこそこ、**稀に推定が大きく外れると収益が大きく毀損**
-
-::: {.notes}
-- パイプライン（データ生成→MLE→DP→評価）を100回反復。講義ノートは200回だが結論は同じ。
-- 「推定・推論の質が意思決定を経てお金に変わる」というコース全体の最後のメッセージの数値版。
-:::
-
-## 本当に内生な価格DGP：企業だけが見る需要ショック
-
-価格の支持が狭いだけでは「識別が弱い」のであって、価格内生性とは限らない。内生性を作るには、企業は見るが分析者は省略する持続的需要ショック $\xi_{s,t}$ を価格政策と需要の両方へ入れる：
-
-$$
-\xi_{s,t}=\rho\xi_{s,t+1}+\nu_{s,t},\qquad
-p_{s,t}=p^*(t,c)+\gamma\xi_{s,t},\qquad
-\Pr(y_{s,t}=1)=\Lambda(\theta_0+\xi_{s,t}-\alpha p_{s,t}).
-$$
-
-```{r}
-#| label: feedback-loop
-#| include: false
-generate_price_panel <- function(seed, n_seasons, pricing,
-                                 T_period, C_capacity, theta0, alpha,
-                                 lambda_bar, pstar_policy, price_menu,
-                                 rho_xi = 0.75, sigma_nu = 0.55,
-                                 gamma_xi = 10) {
-  set.seed(seed)
-  out <- vector("list", n_seasons)
-  for (season in 1:n_seasons) {
-    c_remain <- C_capacity
-    xi <- rnorm(1, 0, sigma_nu / sqrt(1 - rho_xi^2))
-    rows <- vector("list", T_period)
-    k <- 0
-    for (t in T_period:1) {
-      if (c_remain == 0) break
-      xi <- rho_xi * xi + rnorm(1, 0, sigma_nu)
-      base_price <- pstar_policy[t + 1, c_remain + 1]
-      p <- if (pricing == "endogenous") {
-        pmin(max(p_grid), pmax(min(p_grid), base_price + gamma_xi * xi))
-      } else {
-        sample(price_menu, 1)  # xiと独立な実験的価格割当
-      }
-      if (runif(1) < lambda_bar) {
-        purchased <- as.numeric(runif(1) < sigmoid(theta0 + xi - alpha * p))
-        k <- k + 1
-        rows[[k]] <- data.frame(season = season, t = t, c = c_remain,
-                                price = p, purchase = purchased, xi = xi)
-        if (purchased == 1) c_remain <- c_remain - 1
-      }
-    }
-    out[[season]] <- bind_rows(rows[seq_len(k)])
-  }
-  bind_rows(out)
-}
-
-obs_panel <- generate_price_panel(
-  15015, 300, "endogenous", T_period, C_capacity, theta0, alpha,
-  lambda_bar, pstar_mat, price_menu)
-exp_panel <- generate_price_panel(
-  15016, 300, "randomized", T_period, C_capacity, theta0, alpha,
-  lambda_bar, pstar_mat, price_menu)
-
-fit_obs <- fit_logit_newton(obs_panel$price, obs_panel$purchase)
-fit_exp <- fit_logit_newton(exp_panel$price, exp_panel$purchase)
-```
-
-::: {.fragment}
-
-```{r}
-#| label: feedback-table
-fb_df <- data.frame(
-  data_type = c("企業がxiを見て価格設定（分析者はxiを欠落）",
-                "価格をxiと独立にランダム割当", "真値"),
-  alpha_hat = c(fit_obs$theta[2], fit_exp$theta[2], alpha),
-  cor_price_xi = c(cor(obs_panel$price, obs_panel$xi),
-                   cor(exp_panel$price, exp_panel$xi), 0)
+df_double_freq <- data.frame(
+  metric = factor(c("総販売数量", "収益", "利益"), levels = c("総販売数量", "収益", "利益")),
+  pct_change = c(0.9, -5.6, -11.8)
 )
-kable(fb_df, digits = 4,
-      col.names = c("データ", "推定alpha", "cor(price, xi)"),
-      caption = "内生性を作るのは価格と欠落需要ショックの相関")
+ggplot(df_double_freq, aes(metric, pct_change, fill = pct_change > 0)) +
+  geom_col(width = 0.5, show.legend = FALSE) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  scale_fill_manual(values = c("TRUE" = "#2ca02c", "FALSE" = "#d62728")) +
+  labs(title = "セール頻度を月1回から月2回に倍増した場合の変化（%）",
+       subtitle = "プロトタイプ検証値。政策関数は新しいセール確率のもとで解き直す",
+       x = NULL, y = "変化率（%）")
 ```
 
 :::
 
-::: {.warnbox .fragment}
-観察価格では高需要時に企業が値上げするので、価格と省略された $\xi$ が正に相関する。実験的なランダム割当はこの相関を切る。ただし、$\xi$ を省略したpooled logitは非線形の混合モデルなので、ランダム化しても構造パラメータ $\alpha$ と有限標本で完全一致するとは限らない。
-:::
+- 総販売数量は**ほぼ不変**（在庫上限が効く）。収益は約6%減、利益は約12%減
+- 通常価格で売れていた需要を、安値販売に置き換えるだけ
 
 ::: {.notes}
-- 決定論的な状態価格とiid需要だけでは、価格の分散不足は起きても、直ちに誤差項との相関は生じない。
-- ランダム価格は通常の観察価格ではなく、潜在需要ショックから独立に割り当てた価格実験。推論ではシーズン単位の系列相関も考慮する。
-- 実務では探索価格、IV、需要ショックのproxy、既知の割当確率なども候補になる。
+- 注意点：セール確率を変えると消費者の政策関数自体が変わるので、DPを解き直す必要がある。パラメータを固定して回数だけ増やすのは誤り——これがまさに「構造推定だからできる反実仮想」。
 :::
 
-## 推定・推論の質は、そのままお金に変わる
+## 反実仮想：初回割引は増分NPVで評価
+
+- この単純モデルで$\lambda = 1.1$なら、初回のトライアル割引が状態依存を通じて**その後の累積的な追加購買**を生む
+- 同じ単純モデルで$\lambda = 0$なら、この経路による**2期目以降の増分はない**（学習・広告など別経路はモデル外）
 
 ::: {.keybox .fragment}
-- 需要推定の誤差 → 動的計画法を通って → **収益ロスという金額**に変換される
-- 企業が観測する需要ショックを省略したまま、その価格政策が生んだデータで再推定すると、**価格内生性**が生じうる
-- だから：需要推定（第2〜4回）・属性・施策のランダム化（第7回）・実験の設計は、「教科書の作法」ではなく**損益に直結する投資**である
+$\lambda$を過大評価すると後続購買を水増しし、LTV試算は楽観側に傾く。しかし投資判断には、因果的な獲得増、値引き・獲得費用、将来マージン、ベースライン継続率と顧客異質性、離脱、競合反応を合わせた**増分NPV**が必要である。
 :::
 
 ::: {.notes}
-- コースの前半で学んだことの価値が、最後にここで回収される構図。
-- 「なぜ丁寧な推定・推論が必要か」への最終的な答え：儲け損なわないため。
+- naive推定のλ（過大）をそのまま使うと、初回割引のLTV試算が体系的に楽観側に倒れる。
+- 今日の前半と後半がここで合流する。
 :::
 
-# コース総括：11回の地図 {background-color="#1f3552"}
+## EDLPかHi-Loか：買いだめの視点
+
+小売の大論争を今日の道具で整理：
+
+- **Hi-Lo**（通常は高め、時々大幅値下げ）：セールのたびに買いだめとdipを誘発。顧客が価格パターンを学習すると「安くなるまで待つ」が定着するリスク
+- **EDLP**（毎日安売り）：買いだめのタイミングゲームを排除。ただしセールの話題性・集客効果は失う
+
+. . .
+
+どちらが有利かは、**カテゴリの買いだめのしやすさ**（保存性、パントリーの大きさ）に依存する。
 
 ::: {.notes}
-- この節は8分。最終回の締め。
-:::
-
-## 市場全体の需要から個人への施策へ
-
-| 回 | 中心となる問い |
-|---|---|
-| 2〜4 | 異質性を集計した需要は、合併や費用変化にどう反応するか |
-| 6 | 母集団と個人の情報を組み合わせて、好みをどう推定するか |
-| 7 | 施策の配分・顧客価値・商品設計に必要な量を、どのデータから学ぶか |
-
-## 時間を通じた意思決定へ
-
-- 第9回：消費者自身が将来を考えて選ぶ
-- 第10回：固定的な好みと状態依存を区別し、買いだめを考える
-- 第11回：消費者の待機と企業の在庫・期限を踏まえて価格を選ぶ
-
-::: {.keybox}
-何を変え、何を固定する反実仮想なのかを明確にしてから、モデルを使って行動と利益を計算する。
-:::
-
-## これからの論点：アルゴリズム価格と協調
-
-- Calvano, Calzolari, Denicolò and Pastorello (2020, AER)：反復価格競争の**シミュレーション環境**で、独立に学習するQ-learning agentsが競争価格を上回る戦略を学ぶ
-- 明示的な連絡がない学習結果へ、競争法のagreement／concerted action概念をどう適用するかという論点を提起
-- 今日の単一企業RMのDP自体が協調を生むわけではない。複数企業が相互反応を学習する別モデルで初めて出る問題
-
-::: {.notes}
-- まだ決定的な答えのない、現在進行形の論点。dynamic pricingが普及するほど重要性が増す。
-- 「今日学んだ道具は、規制・政策の側でも使われる」という締めくくりの視点。
-:::
-
-## 計量経済学IIの哲学
-
-> モデルを書けばシミュレーションできる。シミュレーションできれば、推定量の性質を実験で確かめられる。
-
-- logit需要 → IV → 階層モデル → 動的計画法と、道具は次々に難しくなった
-- しかし「まず手を動かしてデータを作り、自分の推定量にかけてみる」という型は**一度も変わらなかった**
-- 新しい手法に出会うたびに、この型はこれからも使える
-
-::: {.notes}
-- 計量経済学Iから引き継いだ哲学が、コースの最後まで貫かれたことを確認する。
-- 真値回収→推論→反実仮想、という毎回の流れを思い出してもらう。
+- 抽象論ではなく、今日の在庫DPのパラメータ（保有コスト・在庫上限）の言葉で論争を語れる、というのがポイント。
 :::
 
 # まとめ {background-color="#1f3552"}
 
 ::: {.notes}
-- この節は3分。核心1枚＋宿題＋締めの言葉。
+- この節は5分。核心1枚＋宿題＋次回予告。
 :::
 
 ## この回の要点
 
 ::: {.keybox .fragment}
-- dynamic pricing = 価格**ルール**が時間・需給／期限・在庫などの運用状態の関数。顧客履歴に応じる personalized pricing は隣接する別概念
-- 第9回は無限期間の価値関数反復、今回は有限期間なので終端から後ろ向きに解く。この在庫モデルでは、席数と残り期間に応じた価格政策が得られる
-- bid price $=V(t-1,c)-V(t-1,c-1)$ は今売る機会費用。logitの内部解は $p=b+1/[\alpha(1-s(p))]$
-- 動的価格のリフトは意外と小さいこともある。判断軸は**需要の変動性と在庫の逼迫度**
-- surgeは需要抑制・供給喚起・摩擦緩和を通じて市場を「回す」役割を持ち得る（大きさと厚生は実証問題）
-- 推定誤差は収益ロスという金額に変換される。企業だけが見る需要ショックが価格にも入れば**価格内生性**が生じる
+- 持続的な反復購買は、状態依存 $\lambda$ と異質性 $\mu_i$ の**どちらからも**生まれる。少数の記述統計の一致だけで観察的同値とは言えない
+- naive pooled logitは偽の状態依存を検出する。動学FEには短パネル問題があり、Wooldridge型CREでは**残差REを個人尤度で積分**する
+- 学習・参照価格・スイッチングコスト・在庫は、すべて「状態変数の選び方」のバリエーション
+- 買いだめ財では、セールは将来需要の前借り（スパイクとpost-promotion dip）
+- 一時的セールの静学回帰と恒久価格の長期反応は別の対象。恒久反実仮想ではDPを解き直す
+- 履歴に基づく価格差別（先に補助、後で回収）は、$\lambda$を含む継続経路と獲得増・費用・将来マージン・離脱・競争を合わせた増分NPVで評価する
 :::
 
 ::: {.notes}
-- 1枚で今日を振り返る。時間がなければこのスライドだけ読み上げて宿題へ。
+- 1枚で今日を振り返る。ここまでで約80分目安。
 :::
 
 ## 宿題
 
 ::: {.nonincremental}
 
-- ヒートマップのコードで `lambda_bar` を0.95から0.5まで下げて、色の分布がどう変わるか確認する。需要が弱くなると動的価格の効果はどうなるか
-- 身近なサービス（航空券、ホテル、EC、配車）の価格が「いつ・どんな条件で」動いているか、生成AIに「どんな状態変数に反応していそうか」と聞き、今日の(1)(2)(3)に当てはめてみる
-- **coding課題は `assignment11.qmd`**（このコース最後の課題）：予約データの生成→backward induction→推定誤差と収益ロスのモンテカルロ
+- CREコードでDGP (b) の $\sigma_\mu$ と求積点数を変え、$\hat\lambda$・$\hat\sigma_r$の感度を見る
+- 在庫モデルの `c_hold`（保有コスト）を大きくすると、セール時の買いだめはどう変わるか確認する
+- 身の回りの「初回割引」を1つ挙げ、状態依存に加えて増分NPVの評価に必要な獲得効果・費用・将来マージン・離脱・競争の情報を考える
+- 生成AIに「state dependenceと個人の異質性はどう見分けるか」と聞き、今日の内容と突き合わせる
+- **coding課題は `assignment11.qmd`**：ブランド選択パネルのDGP → naive推定 → CRE → 在庫DGPの反実仮想まで統合
 
 :::
 
 ::: {.notes}
-- 課題は今日のパイプラインを自分の手で一通り再現する構成。
+- 課題は手を動かせば2〜4時間の分量。
 :::
 
-## 最後に：期末レポートとこの先へ
+## 次回予告：企業側の動学へ
 
-::: {.nonincremental}
+- 今回は消費者の買いだめを考えた。第12回は**企業側の動学的価格設定（dynamic pricing）**へ
+- 今日と同じDPの道具を、次回は残席・残在庫を持つ売り手の利益最大化へ再利用する
+- 次回は2期間の値下げ待ちと価格設定から始め、その後、企業の在庫と期限を状態とするモデルを解く
 
-- 期末レポート（research proposal）のヒント：「需要推定→因果推論→異質性→動学」のどれかを深掘りするだけでなく、**その先にどんな意思決定（価格・ターゲティング・在庫）が待っているか**まで書くと、問いに厚みが出る
-- **Reading**：Gallego and van Ryzin (1994)、Williams (2022, Econometrica)
-- 半年間おつかれさまでした。データから意思決定までの一本道を、これからは自分の現場で
-
-:::
+**Reading**：Hendel and Nevo (2006)、Dubé, Hitsch and Rossi (2010)
 
 ::: {.notes}
-- 最終回の締め。質問はレポート相談も含めて随時受け付けることを案内。
-- 「モデルを書く→シミュレーションする→推定する→意思決定につなぐ」という型を武器に、それぞれの現場へ。
+- 消費者の反応を考えたうえで、企業も時間を通じて意思決定することを確認する。
 :::
-
-
-# 補足：Peak-load pricing {background-color="#1f3552"}
-
-::: {.notes}
-- この節は6分。時間で変わる価格の最小モデル。
-:::
-
-## Steinerの最小モデル：昼と夜の電力
-
-- 昼の需要は夜より大きい。発電の**容量費用** $c_K$（容量1単位の固定費）と**可変費用** $c_v$
-- Steiner (1957) の洞察：**容量は「一番厳しい期」のために用意される**
-- 容量制約に当たっているのは昼 → 容量費用を負担すべきは**昼の客だけ**
-- 夜の客は可変費用 $c_v$ だけ払えばよい
-
-::: {.notes}
-- 「どちらの期が容量を買うか」という問い。夜の客に使ってもいない容量の費用を負担させるのは非効率。
-:::
-
-## 数値例：素朴な折半 vs Steinerの配分
-
-```{r}
-#| label: peakload-table
-# 昼 q_D(p)=100-2p、夜 q_N(p)=40-2p、設備容量 K=50
-q_day   <- function(p) pmax(100 - 2 * p, 0)
-q_night <- function(p) pmax(40 - 2 * p, 0)
-
-c_v <- 5   # 可変費用
-c_K <- 20  # 容量費用
-K   <- 50
-
-peak_df <- data.frame(
-  rule  = c("素朴な平均費用配分（昼夜で折半）", "Steinerの効率的配分（昼）", "Steinerの効率的配分（夜）"),
-  price = c(c_v + c_K / 2, c_v + c_K, c_v),
-  demand = c(q_day(c_v + c_K / 2), q_day(c_v + c_K), q_night(c_v)),
-  capacity_status = c("比較用（昼）", "q_D=K：binding", "q_N<K：slack")
-)
-kable(peak_df, digits = 1, col.names = c("ルール", "価格", "需要量", "容量制約"),
-      caption = "peak-load pricingの価格比較（数値例）")
-```
-
-- 効率的配分：昼は $p_D=25, q_D=50=K$（binding）、夜は $p_N=5, q_N=30<K$（slack）
-- 機械的に折半すると、どの期が限界容量を必要としているかを価格が反映しない
-- 「容量が逼迫する時間帯に高い価格を」という原理の最小形
-
-::: {.notes}
-- 深夜電力割引は昔からこの原理の実装。近年は再エネの出力変動対応のダイナミックプライシング実証実験も。
-- Borenstein (2005)：一律料金はピーク需要を過大に、オフピークを過小にする。real-time pricingで需要側がピークを平準化するインセンティブを持つ。
-:::
-
-## Real-time pricing と身近な応用
-
-- Borenstein (2005)：卸売市場の変動を小売価格に反映させる **real-time pricing** の長期効率性
-- 一律料金はピーク需要を過大に、オフピーク需要を過小にする
-- 日本でも深夜電力割引・再エネ対応の実証実験など、同じ原理の実装が進む
-
-. . .
-
-コンビニの弁当値引きも同じ発想：昼の売り切れは機会損失、深夜の売れ残りは廃棄コスト。**時間帯別の需給逼迫度**で値引きタイミングを決める。
-
-::: {.notes}
-- 電力の話は大掛かりに聞こえるが、機会費用の考え方は身近な小売と同じ。
-- この「機会費用」の発想が、次の節のbid price（席1つの機会費用）に直結する。
-:::
-
-
-# 補足：Surge pricing {background-color="#1f3552"}
-
-::: {.notes}
-- この節は8分。RMとの対比で理解する。
-:::
-
-## RMとは違う顔をした問題
-
-- RM：「限られた在庫を、**期限までに**どう配分するか」
-- surge：「**今この瞬間**の需要と供給を、どうマッチさせるか」
-
-. . .
-
-コンサート終演直後を想像する：
-
-- 何千人が同時に配車を呼ぶ。その場のドライバーは限られている
-- 価格を動かさないと：客は延々待たされ、遠方のドライバーが向かうインセンティブもない
-- ミスマッチが解消されないまま、待ち時間だけが伸びる
-
-::: {.notes}
-- ここでは特定企業の未検証の障害事例を根拠にせず、次の研究が示すメカニズムに限定して話す。
-- 価格の厚生効果は需要・供給双方の反応とプラットフォーム設計に依存し、実証が必要。
-:::
-
-## サージ価格の3つの役割
-
-1. **需要抑制**：「今すぐでなくてもいい」客が諦める・時間をずらす
-2. **供給喚起**：周辺エリアのドライバーがそのエリアに向かう
-3. **マッチング摩擦の緩和**：需給が近づき、客とドライバーが出会うまでの待ち時間が縮む
-
-- Galichon and Hsieh (2017, USC-INET Research Paper 17-03)：固定・規制価格のもとで待ち時間が配給装置になる分権的市場を分析し、需要・供給が確率的なとき、設計者が期待市場非効率を小さくする価格をどう選ぶかを検討
-
-::: {.notes}
-- 単なる需給調整のノブではなく、マッチング市場の均衡価格という見方。
-- 3の摩擦緩和が次のスライドのwild goose chaseにつながる。
-:::
-
-## 価格が低すぎると供給側が壊れる：wild goose chase
-
-Castillo, Knoepfle and Weyl (2024, *Management Science*) のモデルと実証的証拠：
-
-- 需要密度の高いエリアで価格が低いままだと、ドライバーが**遠方から**呼び出される頻度が増える
-- 迎車の空車移動（無駄足 = wild goose chase）が伸びる
-- 単に客が待つだけでなく、**供給側の実効的な処理能力そのものが低下**する
-
-::: {.warnbox .fragment}
-価格が低すぎることは「需要超過の放置」にとどまらず、「供給側の効率の破壊」にまで作用しうる。適切なサージは供給側の処理能力を**守る**役割も持つ。
-:::
-
-<small>Castillo, Knoepfle, and Weyl (2024), “Matching and Pricing in Ride Hailing: Wild Goose Chases and How to Solve Them,” *Management Science*. [DOI: 10.1287/mnsc.2022.00096](https://doi.org/10.1287/mnsc.2022.00096).</small>
-
-::: {.notes}
-- RMには無かった側面：価格が在庫だけでなく「マッチングの空間的効率」にも影響する。
-- 「状態に応じて価格を変える」枠組みの応用範囲の広さを示す例。
-- 論文："Matching and Pricing in Ride Hailing: Wild Goose Chases and How to Solve Them," DOI 10.1287/mnsc.2022.00096。
-:::
-
-## サージの再フレーミング
-
-::: {.keybox .fragment}
-「サージは企業が儲けるための値上げだ」という理解だけでは不十分である。**サージは、需要を抑え、供給を呼び込み、マッチング摩擦を緩和して、市場を「回す」役割を持ちうる価格**である。価格を動かさないと超過需要が残り、多くの客が配車されず待つ。ただし、実際の需要・供給反応と厚生効果はデータで検証する必要がある。
-:::
-
-- ただし、どこまでが「市場を回す」ためで、どこからが超過利潤の徴収かは、**実証的に検証すべき問い**（規制当局・研究者の現在進行形の論点）
-
-::: {.notes}
-- 手放しの擁護でもない、というバランスを強調。実証の出番がここにもある。
-- 時間があれば：日本のタクシー深夜割増も原始的なサージの一種。
-:::
-

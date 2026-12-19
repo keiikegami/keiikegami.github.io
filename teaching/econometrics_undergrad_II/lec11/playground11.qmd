@@ -1,5 +1,5 @@
 ---
-title: "Playground 11：dynamic pricingの実験室"
+title: "Playground 11：ロイヤルティと買いだめの実験室"
 subtitle: "計量経済学II（ブラウザ上でRが動きます）"
 author: "Kei Ikegami"
 lang: ja
@@ -28,7 +28,6 @@ webr:
 - このページのRコードは、**あなたのブラウザの中で**動いている（WebAssembly + webR）。インストールは一切不要。
 - **初回だけ、ページ読み込みに30秒〜1分かかる**（R本体とパッケージのダウンロード）。2回目以降はキャッシュで速くなる。
 - 各セルのコードは自由に書き換えて「Run Code」で実行できる。**何をどう壊しても誰にも迷惑はかからない**。おかしくなったらページを再読み込みすれば元に戻る。
-- このページのセルは第9回のbackward inductionを回すので、1回の実行に数秒かかることがある。慌てず待とう。
 - 元ネタは講義ノート（`lecture11.html`）。ここでは「数値をいじって挙動を体感する」ことに集中する。
 :::
 
@@ -39,272 +38,297 @@ webr:
 #| timelimit: 120
 library(ggplot2)
 
-# ---- 共通の道具箱（講義ノートと同じモデル。編集不可・自動実行）----
+# ---- 共通の道具箱（講義ノート第11回と同じDGP・在庫モデル。編集不可・自動実行）----
 
-# 来た客が価格pで買う確率（第2回以来のlogit）
-buy_prob <- function(p, theta0, alpha) {
-  1 / (1 + exp(-(theta0 - alpha * p)))
-}
-
-# 1期あたりの購買確率：到着確率 × 来た客が買う確率
-purchase_prob <- function(p, theta0, alpha, lambda_bar) {
-  lambda_bar * buy_prob(p, theta0, alpha)
-}
-
-# Bellman方程式をbackward inductionで解く（講義ノートのsolve_dpと同じ）
-# 状態(t,c)はRの行列では[t+1, c+1]に対応することに注意（Rは1始まり）
-solve_dp <- function(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid) {
-  V     <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  pstar <- matrix(NA_real_, nrow = T_period + 1, ncol = C_capacity + 1)
-  lam_grid <- purchase_prob(p_grid, theta0, alpha, lambda_bar)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      # V[t, c] = V(t-1, c-1)（購入時）、V[t, c + 1] = V(t-1, c)（非購入時）
-      obj <- lam_grid * (p_grid + V[t, c]) + (1 - lam_grid) * V[t, c + 1]
-      best <- which.max(obj)
-      V[t + 1, c + 1]     <- obj[best]
-      pstar[t + 1, c + 1] <- p_grid[best]
+# --- 実験1用：ブランドAを買う/買わないのパネルDGP（講義1.3節）---
+simulate_panel <- function(N, Tn, burn, lambda, sigma_mu,
+                           price_sd = 0.3, beta_price = -1.0, const = -0.2) {
+  mu_i <- rnorm(N, 0, sigma_mu)
+  y_prev <- rep(0, N)
+  y_mat <- matrix(0, N, Tn)
+  price_mat <- matrix(0, N, Tn)
+  for (t in 1:(burn + Tn)) {
+    price_t <- rnorm(N, 0, price_sd)
+    util <- const + beta_price * price_t + lambda * y_prev + mu_i
+    prob <- 1 / (1 + exp(-util))
+    y_t <- as.numeric(runif(N) < prob)
+    if (t > burn) {
+      y_mat[, t - burn] <- y_t
+      price_mat[, t - burn] <- price_t
     }
+    y_prev <- y_t
   }
-  list(V = V, pstar = pstar)
+  list(y = y_mat, price = price_mat, mu = mu_i)
 }
 
-# 固定価格pを使い続けたときの期待収益（決定論的な再帰で厳密に評価）
-evaluate_fixed_price <- function(p, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  lam <- purchase_prob(p, theta0, alpha, lambda_bar)
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  cc <- 1:C_capacity
-  for (t in 1:T_period) {
-    W[t + 1, cc + 1] <- lam * (p + W[t, cc]) + (1 - lam) * W[t, cc + 1]
-  }
-  W[T_period + 1, C_capacity + 1]
+persistence_stats <- function(y) {
+  y_lag <- y[, -ncol(y)]
+  y_now <- y[, -1]
+  p11 <- mean(y_now[y_lag == 1])
+  p10 <- mean(y_now[y_lag == 0])
+  c(overall = mean(y), p11 = p11, p10 = p10, gap = p11 - p10)
 }
 
-# 与えられた価格政策（行列）を「真のモデル」の上で厳密に評価する
-evaluate_policy <- function(pstar_policy, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  cc <- 1:C_capacity
-  for (t in 1:T_period) {
-    p_vec   <- pstar_policy[t + 1, cc + 1]
-    lam_vec <- purchase_prob(p_vec, theta0, alpha, lambda_bar)
-    W[t + 1, cc + 1] <- lam_vec * (p_vec + W[t, cc]) + (1 - lam_vec) * W[t, cc + 1]
-  }
-  W[T_period + 1, C_capacity + 1]
+build_pooled_df <- function(sim) {
+  N <- nrow(sim$y); Tn <- ncol(sim$y)
+  data.frame(
+    id    = rep(1:N, times = Tn - 1),
+    y     = as.vector(sim$y[, -1]),
+    y_lag = as.vector(sim$y[, -Tn]),
+    price = as.vector(sim$price[, -1])
+  )
 }
 
-# 1シーズン分の販売を、動的価格と固定価格の両方で走らせる
-# 公平のため、同じ客の列（同じ乱数）を両方式にぶつける
-simulate_season_pair <- function(T_period, C_capacity, pstar_mat, p_fixed,
-                                 theta0, alpha, lam_season) {
-  u_arrive <- runif(T_period)
-  u_buy    <- runif(T_period)
-  rev_dyn <- 0; c_dyn <- C_capacity
-  rev_fix <- 0; c_fix <- C_capacity
-  i <- 0
-  for (t in T_period:1) {
-    i <- i + 1
-    if (u_arrive[i] < lam_season) {
-      if (c_dyn >= 1) {
-        p <- pstar_mat[t + 1, c_dyn + 1]
-        if (u_buy[i] < buy_prob(p, theta0, alpha)) { rev_dyn <- rev_dyn + p; c_dyn <- c_dyn - 1 }
-      }
-      if (c_fix >= 1) {
-        if (u_buy[i] < buy_prob(p_fixed, theta0, alpha)) { rev_fix <- rev_fix + p_fixed; c_fix <- c_fix - 1 }
+# --- 実験2・3用：在庫を持つ消費者の動的計画法（講義3.2節の関数をパラメータ化）---
+Xmax <- 5; Amax <- 3
+beta_dp <- 0.96
+u_consume <- 3.0
+stockout_cost <- 2.0
+q_base <- 0.6; q_slope <- 0.03
+q_of_x <- function(x) pmin(q_base + q_slope * x, 0.95)
+
+solve_inventory_dp <- function(p_regular = 1.00, p_sale = 0.75, sale_prob = 1/8,
+                               c_hold = 0.12, tol = 1e-6, maxit = 800) {
+  states <- 0:Xmax; actions <- 0:Amax
+  prices <- c(p_regular, p_sale)
+  probs_price <- c(1 - sale_prob, sale_prob)
+  efc <- function(x, a, p, V) {
+    post <- x + a
+    q <- q_of_x(post)
+    cons <- as.numeric(post >= 1)
+    end_inv <- post - cons
+    # 欠品損失は消費機会が来たのに在庫がない枝だけ
+    val_c <- (if (post >= 1) u_consume else -stockout_cost) -
+      p * a - c_hold * end_inv + beta_dp * V[end_inv + 1]
+    val_n <- -p * a - c_hold * post + beta_dp * V[post + 1]
+    q * val_c + (1 - q) * val_n
+  }
+  V <- rep(0, Xmax + 1)
+  policy <- matrix(0L, 2, Xmax + 1)
+  for (it in 1:maxit) {
+    pol_new <- matrix(0L, 2, Xmax + 1)
+    for (pi_idx in 1:2) {
+      for (xi in seq_along(states)) {
+        best_val <- -Inf; best_a <- 0L
+        for (a in actions) {
+          if (states[xi] + a > Xmax) next
+          val <- efc(states[xi], a, prices[pi_idx], V)
+          if (val > best_val) { best_val <- val; best_a <- a }
+        }
+        pol_new[pi_idx, xi] <- best_a
       }
     }
+    V_new <- numeric(Xmax + 1)
+    for (xi in seq_along(states)) {
+      v_x <- 0
+      for (pi_idx in 1:2) {
+        v_x <- v_x + probs_price[pi_idx] * efc(states[xi], pol_new[pi_idx, xi], prices[pi_idx], V)
+      }
+      V_new[xi] <- v_x
+    }
+    err <- max(abs(V_new - V))
+    V <- V_new; policy <- pol_new
+    if (err < tol) break
   }
-  c(dynamic = rev_dyn, fixed = rev_fix)
+  dimnames(policy) <- list(c("regular price", "sale price"), paste0("x=", states))
+  list(V = V, policy = policy, iters = it)
+}
+
+simulate_calendar <- function(N_hh, Tn, sale_bool, policy, sale_prob, seed = 1, burn_in = 70) {
+  set.seed(seed)
+  x <- rep(0L, N_hh)
+  for (t in 1:burn_in) {
+    # 週次価格は市場で共通
+    is_sale <- runif(1) < sale_prob
+    a <- if (is_sale) policy[2, x + 1] else policy[1, x + 1]
+    post <- x + a
+    occ <- runif(N_hh) < q_of_x(post)
+    x <- post - as.integer(occ & post >= 1)
+  }
+  units <- numeric(Tn)
+  for (t in 1:Tn) {
+    a <- if (sale_bool[t]) policy[2, x + 1] else policy[1, x + 1]
+    units[t] <- sum(a)
+    post <- x + a
+    occ <- runif(N_hh) < q_of_x(post)
+    x <- post - as.integer(occ & post >= 1)
+  }
+  units
 }
 
 theme_set(theme_minimal(base_size = 13))
 ```
 
-## 実験1：最適価格の地図 — backward inductionが1枚の絵になる
+## 実験1：本物のロイヤルティ vs 見せかけのロイヤルティ
 
-航空券1路線を考える。状態は「残り日数 $t$」と「残り座席 $c$」。毎期、確率 `lambda_bar` で客が1人現れ、来た客は提示価格 $p$ に対してlogitで買うかどうかを決める。両者を掛けた1期あたりの購買確率が $\lambda(p)$ だ。企業が解くのは、第9回で学んだ形のBellman方程式1本である。
-
-$$
-V(t, c) = \max_p \{ \lambda(p) [ p + V(t-1, c-1) ] + (1 - \lambda(p)) V(t-1, c) \}
-$$
-
-1期のevent treeは2枝だけだ。売れる枝は確率 $\lambda(p)$、今期収入 $p$、次期状態 $(t-1,c-1)$。売れない枝は確率 $1-\lambda(p)$、今期収入0、次期状態 $(t-1,c)$。「確率×（今期収入＋継続価値）」を2枝について足したものが上の式である。
-
-今売る機会費用（bid price）は
+講義の謎1をそのまま実験する。消費者 $i$ が期 $t$ にブランドAを買うかどうかの効用は
 
 $$
-b(t,c)=V(t-1,c)-V(t-1,c-1)
+u^1_{it}-u^0_{it} = c + \beta_p p_{it} + \lambda y_{i,t-1} + \mu_i + \eta_{it}
 $$
 
-である。同時点差 $V(t,c)-V(t,c-1)$ は期首に追加1席を持つ価値で、販売FOCへ直接入るbid priceとは時間添字が違う。来た客の購買確率を $s(p)$ とすると、連続価格の内部解は $p^*(t,c)=b(t,c)+1/[\alpha\{1-s(p^*(t,c))\}]$。「静学最適価格＋bid price」という単純な足し算ではなく、bid priceを限界費用の位置へ入れた新しい固定点だ。
-
-境界条件は「席が尽きたら以後の収益ゼロ、期限が来たらゼロ」。これを $t$ の小さい方から順に埋めていくと、すべての状態での最適価格 $p^*(t,c)$ が1枚の地図になる。図では横軸を右へ行くほど残り日数が長く、縦軸を上へ行くほど残り座席が多い。したがって、右下（時間はたっぷり・席はわずか）ほど高く、左上（締切間近・席が余っている）ほど安くなるはずだ。bid priceがほぼ0の領域では、動学FOCはこの仕様の静学FOCに近づく。
+で決まる。$\lambda$ は状態依存の強さ（前回買ったこと**自体**が今回の効用を押し上げる。本物のロイヤルティ）、$\mu_i \sim N(0, \sigma_\mu^2)$ は個人の好みのばらつき（もともと好きな人はずっと好き。ただの異質性）。世界(a)は $\lambda > 0$ かつ $\sigma_\mu = 0$、世界(b)は $\lambda = 0$ かつ $\sigma_\mu$ が大きい。定数項は全体購買率がそろうように較正してある（講義1.3節と同じ値）。まず観測できる集計統計量——`p11` = P(買う | 前回買った)、`p10` = P(買う | 前回買わず)、`gap` はその差——が2つの世界でほぼ同じになることを確かめ、続けて前回購入ダミーを入れただけのnaiveなpooled logitを両方の世界に当てる。なお講義ノートは `fixest::feglm()` にクラスタ標準誤差を付けて推定していたが、webRでは標準の `glm()` で代用する。点推定は同じで、標準誤差には個人内の相関が反映されない（今日の論点は推定値そのものの歪みなので、結論には影響しない）。
 
 ```{webr}
-#| timelimit: 120
+#| timelimit: 90
 # ---- いじるのはここ ----
-C_capacity <- 20    # 座席数（容量）。50以下を推奨
-T_period   <- 30    # 販売期間（日数）。50以下を推奨
-lambda_bar <- 0.95  # 1日に客が1人現れる確率（需要の強さ）
+lambda_a <- 1.1; sigma_a <- 0.0   # 世界(a)：本物のロイヤルティだけ
+lambda_b <- 0.0; sigma_b <- 1.4   # 世界(b)：好みのばらつきだけ
+N  <- 1500                        # 消費者数（2000まで）
+Tn <- 20                          # 観測期間（週）
 # -----------------------
 
-set.seed(20265)  # このセルの計算は決定論的だが、作法として固定しておく
-theta0 <- 6.0
-alpha  <- 0.045
-p_grid <- seq(10, 350, by = 5)
+set.seed(141)
+const_a <- -0.55; const_b <- -0.20   # 全体購買率をそろえるための較正値
 
-dp <- solve_dp(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid)
+world_a <- simulate_panel(N, Tn, burn = 25, lambda = lambda_a, sigma_mu = sigma_a, const = const_a)
+world_b <- simulate_panel(N, Tn, burn = 25, lambda = lambda_b, sigma_mu = sigma_b, const = const_b)
 
-cat("期待総収益 V(T, C):", round(dp$V[T_period + 1, C_capacity + 1], 1), "\n")
-cat("残り", T_period, "日・残り", C_capacity, "席の価格:",
-    dp$pstar[T_period + 1, C_capacity + 1], "\n")
-cat("残り", T_period, "日・残り1席の価格:", dp$pstar[T_period + 1, 2], "\n")
-cat("残り1日・残り", C_capacity, "席の価格:", dp$pstar[2, C_capacity + 1], "\n")
+cat("観測できる集計統計量：2つの世界はほとんど同じに見える\n")
+stats_tbl <- rbind(persistence_stats(world_a$y), persistence_stats(world_b$y))
+rownames(stats_tbl) <- c(paste0("(a) lambda=", lambda_a, ", sigma=", sigma_a),
+                         paste0("(b) lambda=", lambda_b, ", sigma=", sigma_b))
+print(round(stats_tbl, 3))
 
-heat_df <- expand.grid(t = 1:T_period, c = 1:C_capacity)
-heat_df$price <- dp$pstar[cbind(heat_df$t + 1, heat_df$c + 1)]
-heat_df$bid_price <- dp$V[cbind(heat_df$t, heat_df$c + 1)] -
-                     dp$V[cbind(heat_df$t, heat_df$c)]
+fit_a <- glm(y ~ price + y_lag, family = binomial(), data = build_pooled_df(world_a))
+fit_b <- glm(y ~ price + y_lag, family = binomial(), data = build_pooled_df(world_b))
 
-p_price <- ggplot(heat_df, aes(t, c, fill = price)) +
-  geom_tile() +
-  scale_fill_viridis_c(name = "optimal price", option = "magma") +
-  labs(x = "remaining days (t)", y = "remaining seats (c)",
-       title = "optimal price p*(t,c)")
-
-p_bid <- ggplot(heat_df, aes(t, c, fill = bid_price)) +
-  geom_tile() +
-  scale_fill_viridis_c(name = "bid price", option = "viridis") +
-  labs(x = "remaining days (t)", y = "remaining seats (c)",
-       title = "b(t,c)=V(t-1,c)-V(t-1,c-1)")
-
-print(p_price)
-print(p_bid)
-```
-
-::: {.callout-note}
-## やってみよう
-
-- `C_capacity <- 40`（容量を倍増）にすると、地図の色はどう変わるか。予想してから実行しよう。希少性が消えた領域では地図はほぼ一色になる。
-- `lambda_bar <- 0.5`（需要が弱い路線）にすると、高価格の領域はどこまで後退するか。`0.95` との地図の違いを見比べよう。
-- 出力の数字を使い、同じ「ラスト1席」でも残り30日と残り1日で価格がどう違うかを比較しよう。固定された古い数値を覚えるのでなく、今のパラメータで再計算された差を「その席を今売らずに取っておく価値（機会費用）」で説明してみよう。
-:::
-
-## 実験2：動的価格 vs 最適固定価格 — 優位はどこから来るか
-
-動的価格の最適固定価格に対するリフトは、需要と在庫の設定次第で変わる。Gallego and van Ryzinのベンチマークは、一定の条件と大規模極限で固定価格型ヒューリスティックが動的最適へ近づくことを示すが、すべての市場で同じリフトになるという定理ではない。ここでは、シーズンごとに需要の水準（到着率）がブレる世界を作る。企業は動的・固定のどちらの方式でも、**同じ基準到着率 `lambda_bar` を使って**価格を設計する。各シーズンの実際の到着率は事前に知らない。条件は同じで、動的価格は売れ行きに応じた残り在庫を見て価格を変える。同じ乱数の客の列を両方式にぶつけて、シーズン収入の分布を比べる。
-
-```{webr}
-#| timelimit: 120
-# ---- いじるのはここ ----
-sigma_demand <- 0.5   # 需要の変動性：シーズンごとの到着率のブレ（0で完全に安定、1で大荒れ）
-C_capacity   <- 15    # 座席数。10に絞ると在庫がタイトな路線になる
-n_sim        <- 200   # シミュレーションするシーズン数（200以下を推奨）
-# -----------------------
-
-set.seed(20265)
-T_period   <- 30
-theta0     <- 6.0
-alpha      <- 0.045
-lambda_bar <- 0.6     # 両方式が政策設計に使う共通の基準到着率
-p_grid     <- seq(10, 350, by = 5)
-
-# 共通の基準到着率で、(a) 動的価格の政策と (b) 最適な固定価格1本を設計する
-dp <- solve_dp(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid)
-fixed_rev <- sapply(p_grid, evaluate_fixed_price, T_period = T_period,
-                    C_capacity = C_capacity, theta0 = theta0,
-                    alpha = alpha, lambda_bar = lambda_bar)
-p_fixed <- p_grid[which.max(fixed_rev)]
-
-# シーズンごとに需要の水準が違う世界で、両方式を走らせる
-res <- matrix(0, nrow = n_sim, ncol = 2)
-for (m in 1:n_sim) {
-  lam_season <- min(max(lambda_bar * (1 + sigma_demand * rnorm(1)), 0), 1)
-  res[m, ] <- simulate_season_pair(T_period, C_capacity, dp$pstar, p_fixed,
-                                   theta0, alpha, lam_season)
-}
-
-mean_dyn <- mean(res[, 1]); mean_fix <- mean(res[, 2])
-cat("最適固定価格:", p_fixed, "\n")
-cat("平均シーズン収入（動的価格）:", round(mean_dyn, 1), "\n")
-cat("平均シーズン収入（固定価格）:", round(mean_fix, 1), "\n")
-cat("動的価格のリフト:", round(100 * (mean_dyn - mean_fix) / mean_fix, 2), "%\n")
-
-df <- data.frame(
-  revenue = c(res[, 1], res[, 2]),
-  policy  = rep(c("dynamic", "fixed"), each = n_sim)
+cat("\nnaiveなpooled logit（前回購入ダミー入り）が推定するlambda\n")
+data.frame(
+  world = c("(a)", "(b)"),
+  true_lambda = c(lambda_a, lambda_b),
+  lambda_hat  = round(c(coef(fit_a)["y_lag"], coef(fit_b)["y_lag"]), 3),
+  se          = round(c(summary(fit_a)$coefficients["y_lag", "Std. Error"],
+                        summary(fit_b)$coefficients["y_lag", "Std. Error"]), 3)
 )
-ggplot(df, aes(revenue, fill = policy)) +
-  geom_histogram(position = "identity", alpha = 0.6, bins = 30) +
-  geom_vline(xintercept = c(mean_dyn, mean_fix), linetype = "dashed", color = "gray40") +
-  labs(x = "season revenue", y = "count", fill = NULL) +
-  theme(legend.position = "top")
 ```
+
+世界(b)の真の $\lambda$ はゼロなのに、naiveな推定は1前後の「有意にプラス」を返す。前回購入ダミーが $\mu_i$（もともと好きかどうか）の代理変数として働いてしまうからだ。これが**見せかけの状態依存**である。
 
 ::: {.callout-note}
 ## やってみよう
 
-- `sigma_demand <- 1`（需要が大荒れの世界）にすると、リフトと2つのヒストグラムの形はどう変わるか。
-- `C_capacity <- 10`（在庫がタイトな路線）にするとリフトはどうなるか。逆に `C_capacity <- 30`（在庫だぶだぶ）なら。「需要の変動性」と「在庫の逼迫度」がRM導入の判断軸だ、という講義の主張を自分の目で確かめよう。
-- 問い：`sigma_demand <- 0`（需要が完全に安定した世界）にすると、動的価格の優位はどれくらい残るか。ゼロにはならないはずだが、それはなぜか。到着と購買という「コイン投げ」のゆらぎが残っていることに注意して考えよう。
+- `sigma_b <- 0.7`（世界(b)の異質性を半分に）にすると、(b)のnaiveな `lambda_hat` はどこまで下がるか。ゼロまで戻るか。
+- `Tn <- 60` にして観測期間を3倍にしてみよう。パネルを長くすれば、naiveな推定は正しい答えに近づくだろうか。
+- 上の2つの表だけで2つの世界を見分けられるか。講義ノート1.5〜1.6節を読み、動学FEの問題と、残差ランダム効果を積分するWooldridge型CREを区別してから考え直そう。
 :::
 
-到着率を0と1の範囲に収めているので、変動があると実際の平均到着率は `lambda_bar` と少し異なる。ここで比較しているのは、同じ基準値で設計した2つの政策を、同じ需要の変動にさらした結果である。
+## 実験2：セールと前借り — post-promotion dip
 
-## 実験3：需要推定の誤差が収入を蝕む
-
-コースの締めくくり。第2回から積み上げてきた需要推定の「誤差」は、消えてなくなるのではなく、価格政策を通じて収入ロスという金額に変換される。ここでは切片 $\theta_0$ を真値に固定し、価格感応度 $\alpha$ だけを $(1+e)$ 倍に見誤る**一変数感度分析**を行う。その値で価格政策を作り、政策を**真のモデル**の上で走らせたときの期待収入を厳密に計算する。誤差 $e$ がゼロならロスもゼロ。曲線がどれだけ深く、そして左右にどれだけ非対称かを読もう。実際の推定では $\theta_0$ と $\alpha$ の双方が動くため、講義ノートのモンテカルロでは同時推定誤差を評価している。
+後半の主役、**在庫を持てる財**（洗剤やトイレットペーパー）に移る。講義3.2節の在庫モデル——状態は在庫 $x$、行動は購入量 $a$、価値関数反復で最適政策 $a^*(x)$ を解く——をそのまま使い、2000世帯を同じカレンダーの上で動かす。10週目だけセールを打ち、さらにシミュレーションならではの贅沢として、**同じ乱数で「セールを打たなかった世界」も並走させ**、その差からセールの「純増」と「前借り」を分解する。消費者はセールの深さと頻度を織り込んで買い方のルールを決めるので、下のパラメータを変えると裏でDPが解き直される点に注意しよう。
 
 ```{webr}
-#| timelimit: 120
+#| timelimit: 90
 # ---- いじるのはここ ----
-alpha_true <- 0.045  # 真の価格感応度（これが需要弾力性を決める）
-err_max    <- 0.4    # 推定誤差の範囲：±40%まで振る
-C_capacity <- 20     # 座席数。10にすると在庫がタイトな路線になる
+discount  <- 0.25   # セールの深さ（0.25 = 25%引き）
+sale_prob <- 1/8    # セールの頻度（消費者が見込んでいる、セールが来る確率）
+sale_week <- 10     # 30週のうち、何週目にセールを打つか
 # -----------------------
 
-set.seed(20265)  # このセルの計算は決定論的だが、作法として固定しておく
-T_period   <- 30
-theta0     <- 6.0
-lambda_bar <- 0.95
-p_grid     <- seq(10, 350, by = 5)
+set.seed(142)
+N_hh <- 2000; Tn_cal <- 30
 
-# 真の(theta0, alpha)で解いた最適政策の収益がベンチマーク
-V_true <- solve_dp(T_period, C_capacity, theta0, alpha_true,
-                   lambda_bar, p_grid)$V[T_period + 1, C_capacity + 1]
+# 深さ・頻度を変えると、消費者の最適な買い方（政策関数）ごと変わる
+dp <- solve_inventory_dp(p_sale = 1 - discount, sale_prob = sale_prob)
 
-err_grid <- seq(-err_max, err_max, by = 0.05)
-loss_pct <- numeric(length(err_grid))
-for (i in seq_along(err_grid)) {
-  alpha_used <- alpha_true * (1 + err_grid[i])   # 見誤ったalphaで
-  policy <- solve_dp(T_period, C_capacity, theta0, alpha_used,
-                     lambda_bar, p_grid)$pstar   # 政策を作り
-  W <- evaluate_policy(policy, T_period, C_capacity, theta0,
-                       alpha_true, lambda_bar)   # 真のモデルの上で評価する
-  loss_pct[i] <- 100 * (V_true - W) / V_true
-}
+sale_bool_event <- rep(FALSE, Tn_cal); sale_bool_event[sale_week] <- TRUE
+units_sale <- simulate_calendar(N_hh, Tn_cal, sale_bool_event, dp$policy, sale_prob, seed = 42)
+units_none <- simulate_calendar(N_hh, Tn_cal, rep(FALSE, Tn_cal), dp$policy, sale_prob, seed = 42)
 
-df <- data.frame(err = 100 * err_grid, loss = loss_pct)
-i_neg <- which.min(abs(df$err + 20))
-i_pos <- which.min(abs(df$err - 20))
-cat("alphaを", df$err[i_neg], "%見誤ったときの収入ロス:", round(df$loss[i_neg], 2), "%\n")
-cat("alphaを +", df$err[i_pos], "%見誤ったときの収入ロス:", round(df$loss[i_pos], 2), "%\n")
+spike <- units_sale[sale_week] - units_none[sale_week]   # セール週の上乗せ
+post_weeks <- (sale_week + 1):Tn_cal
+dip <- sum(units_none[post_weeks] - units_sale[post_weeks])  # その後に失われた販売
+print(data.frame(
+  measure = c("spike: extra units in the sale week",
+              "dip: units lost in the following weeks",
+              "net gain over the whole window",
+              "pull-forward share (dip / spike)"),
+  value = round(c(spike, dip, spike - dip,
+                  ifelse(spike > 0, dip / spike, NA)), 2)
+))
 
-ggplot(df, aes(err, loss)) +
-  geom_line(color = "#DD8452", linewidth = 1) +
-  geom_point(size = 1.8) +
-  geom_vline(xintercept = c(-20, 20), linetype = "dashed", color = "gray40") +
-  labs(x = "estimation error in alpha (%)", y = "revenue loss (%)")
+df_ts <- data.frame(week = 1:Tn_cal, with_sale = units_sale, counterfactual = units_none)
+ggplot(df_ts, aes(week)) +
+  geom_col(aes(y = with_sale, fill = week == sale_week), width = 0.7) +
+  geom_line(aes(y = counterfactual), linetype = "dashed", color = "gray30", linewidth = 0.7) +
+  scale_fill_manual(values = c("TRUE" = "#d62728", "FALSE" = "#1f77b4"), guide = "none") +
+  labs(title = "Sale spike and post-promotion dip",
+       subtitle = "red = sale week, dashed line = no-sale counterfactual (same random draws)",
+       x = "week", y = "units sold")
 ```
+
+セール週に売上が跳ね（スパイク）、直後の数週間は破線（セールなしの世界）を下回る（post-promotion dip）。買いだめした世帯が在庫を消化するためだ。どの程度が前借りかは上の`pull-forward share`で確認し、固定した割合として一般化しない。
 
 ::: {.callout-note}
 ## やってみよう
 
-- `C_capacity <- 10`（在庫がタイトな路線）にすると、ロス曲線は深くなるか浅くなるか。予想してから実行しよう。
-- `err_max <- 0.6` に広げる、あるいは `alpha_true <- 0.09`（もともと価格に敏感な市場）にすると、曲線の形はどう変わるか。
-- 問い：弾力性を20%見誤ると、収入は何%失われるか。出力から読み取ろう。高めに見誤って安売りするのと、低めに見誤って強気の価格をつけるのとで、痛さは同じだろうか。推定の精度は、そのままカネに直結する。これがこのコースの最後のメッセージだ。
+- `discount <- 0.40` にするとスパイクとdipはどちらも大きくなる。純増（net gain）と前借り率（pull-forward share）はどう動くか。逆に `discount <- 0.10` ではどうなるか（浅すぎるセールは政策関数を動かせず、スパイクごと消えるはずだ）。
+- `sale_prob <- 0.5` にして「2週に1回セールが来る」世界にしてみよう。次のセールがすぐ来るなら在庫を抱える意味は薄い。買いだめは生き残るか。
+- セール週のスパイクだけを見て「このセールは大成功」と報告してよいか。net gainとpull-forward shareを根拠に、何週分まで見てから評価すべきか考えよう。
+:::
+
+## 実験3：短期弾力性 vs 長期弾力性
+
+**短期弾力性**は「1週だけの不意打ち値下げ」に対する当週の数量反応から、**長期弾力性**は「毎週セール価格」と「ずっと通常価格」の各レジームでDPを解き直した定常状態から計算する。両者は別のestimandであり、比はこの較正での目安にすぎない。
+
+```{webr}
+#| timelimit: 90
+# ---- いじるのはここ ----
+c_hold   <- 0.12   # 在庫保有コスト（買いだめの強さを決める）。0.05や0.25も試そう
+discount <- 0.25   # 値下げ幅（一時的な値下げにも恒久的な値下げにも同じ幅を使う）
+# -----------------------
+
+set.seed(143)
+N_hh <- 2000; Tn_cal <- 30; sale_prob <- 1/8
+
+dp <- solve_inventory_dp(p_sale = 1 - discount, sale_prob = sale_prob, c_hold = c_hold)
+cat("最適購入量 a*(x)：\n")
+print(dp$policy)
+
+# 短期：15週目だけの不意打ち値下げ。同じ乱数の「値下げなし」世界と当週を比べる
+sale_once <- rep(FALSE, Tn_cal); sale_once[15] <- TRUE
+u_once <- simulate_calendar(N_hh, Tn_cal, sale_once, dp$policy, sale_prob, seed = 7)
+u_base <- simulate_calendar(N_hh, Tn_cal, rep(FALSE, Tn_cal), dp$policy, sale_prob, seed = 7)
+sr_elast <- (u_once[15] / u_base[15] - 1) / (-discount)
+
+# 長期：各恒久レジームの期待のもとで政策関数から解き直す
+dp_low  <- solve_inventory_dp(p_sale = 1 - discount, sale_prob = 1, c_hold = c_hold)
+dp_high <- solve_inventory_dp(p_sale = 1 - discount, sale_prob = 0, c_hold = c_hold)
+u_low  <- simulate_calendar(N_hh, Tn_cal, rep(TRUE,  Tn_cal), dp_low$policy,  1, seed = 8)
+u_high <- simulate_calendar(N_hh, Tn_cal, rep(FALSE, Tn_cal), dp_high$policy, 0, seed = 8)
+lr_elast <- (mean(tail(u_low, 15)) / mean(tail(u_high, 15)) - 1) / (-discount)
+
+elast_tbl <- data.frame(
+  horizon = factor(c("short-run", "long-run"), levels = c("short-run", "long-run")),
+  definition = c("one-week surprise price cut", "permanent price cut (steady state)"),
+  elasticity = round(c(sr_elast, lr_elast), 2)
+)
+print(elast_tbl)
+if (abs(lr_elast) > 1e-10) {
+  cat("\n短期/長期の比：", round(sr_elast / lr_elast, 1), "倍\n")
+} else {
+  cat("\n長期弾力性がゼロになったので、短期/長期の比は定義できない。\n")
+}
+
+ggplot(elast_tbl, aes(horizon, elasticity, fill = horizon)) +
+  geom_col(width = 0.5, show.legend = FALSE) +
+  geom_hline(yintercept = 0, color = "gray40") +
+  scale_fill_manual(values = c("short-run" = "#1f77b4", "long-run" = "#2ca02c")) +
+  labs(title = "Short-run vs long-run price elasticity",
+       x = NULL, y = "elasticity")
+```
+
+表示された数値は、短期には基準政策、長期にはレジーム別に解き直した政策を使っている。倍率は`c_hold`、消費機会、在庫上限などに依存するので、固定値として暗記しない。
+
+::: {.callout-note}
+## やってみよう
+
+- `c_hold <- 0.05`（保管がタダ同然の財）にしてみよう。短期と長期はそれぞれ何倍くらいに膨らむか。比が開くか縮むか、予想してから確かめよう。
+- `c_hold <- 0.25` にすると政策関数の2つの行が同じになる（セールでも買いだめしない）はずだ。このとき短期も長期もゼロに落ち、比は定義できなくなる。生鮮食品のように**在庫できない財**の姿だ。
+- 静学回帰で出てくる弾力性（ほぼ短期）を恒久値下げの売上予測にそのまま使うと、どちら向きに何倍くらい間違えるか。逆に、この間違いが小さくて済むのはどんな商品カテゴリか。
 :::
 
 ## 次に読むもの
 
-- 講義ノート本体：`lecture11.html`（revenue management・surge pricing・推定→最適化パイプラインの完全版）
-- coding課題：`assignment11.qmd`（予約データの生成→backward induction→推定誤差が収益ロスへ変換される過程を、自分の手で一周する）
+- 講義ノート本体：`lecture11.html`（識別、Wooldridge型CRE、在庫モデルと反実仮想の完全版）
+- coding課題：`assignment11.qmd`（ブランド選択パネルのDGP、naive推定、CRE、在庫DGPの反実仮想）

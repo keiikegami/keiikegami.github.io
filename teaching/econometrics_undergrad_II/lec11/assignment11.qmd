@@ -1,5 +1,5 @@
 ---
-title: "課題11：航空券のRevenue Managementと推定誤差の伝播"
+title: "課題11：state dependenceの識別と買いだめの反実仮想"
 subtitle: "計量経済学II"
 author: "Kei Ikegami"
 lang: ja
@@ -26,7 +26,7 @@ library(dplyr)
 library(tidyr)
 library(knitr)
 
-set.seed(20265)
+set.seed(202614 + 1)
 
 theme_lecture <- function() {
   fam <- if (Sys.info()[["sysname"]] == "Darwin") "Hiragino Sans" else ""
@@ -37,339 +37,515 @@ knitr::opts_chunk$set(fig.align = "center", dpi = 144)
 options(scipen = 8)
 ```
 
-## この課題について
-
-Lecture 11で学んだ revenue management（RM）の枠組みを、自分の手で一から動かす。テーマは「ある地方路線の航空券」だ。講義本編とはパラメータを変えて、自分で予約データを生成するところから始める。
-
-課題は2部構成。
-
-- **Part 1**：あなたが「神」の立場になって、真のパラメータから航空券の予約プロセスを生成する（DGP）。
-- **Part 2**：あなたが「分析者」の立場になって、Part 1のデータだけを見て価格弾力性を推定し、そこから価格政策を作り、その政策がどれだけ真の最適に近いかを検証する。
-
-配点は合計100点。最後に、手を動かして得た結果をもとに経営への含意を書いてもらう。
-
 ::: {.callout-important}
-## この課題で確認してほしいこと
+## この課題のねらい
 
-- 有限期間・在庫制約下の動的計画法（Gallego-van Ryzin型RM）を、backward inductionで自分の手で解けること。
-- 動的価格が固定価格に対してどれだけの収益改善をもたらすか、数値で確認できること。
-- 需要推定の誤差が、価格政策の収益ロスという「金額」に変換される様子を、モンテカルロで可視化できること。
+第11回でやった「state dependenceと異質性の識別」「買いだめとセールの動学」を、自分の手で最初から最後まで通す。
+
+- **Part 1**：ブランド選択パネルのDGPを自作する（N=1,000人×T=20週、2ブランド+outside、真のstate dependenceと個人異質性を両方含む）（30点）。
+- **Part 2**：naiveなpooled logitのバイアス確認、Wooldridge型CRE（残差REの積分）、placebo実験、買いだめDPの完成と反実仮想、経営含意（70点）。
+
+配点は合計100点。手を動かせば2〜4時間で終わる分量。穴埋めコードの骨格を惜しみなく与えるので、まず埋めることから始めよ。
 :::
+
+この課題は講義ノート（`lecture11.qmd`）と同じ構造の問題を扱うが、**設定は変えてある**（2値選択→3択（2ブランド+outside）のマルチノミアルロジット、パラメータ値も別）。講義ノートのコードをコピペするだけでは通らないので、自分で理解して埋めること。
 
 ---
 
-## Part 1：航空券1路線の予約データを生成する（30点）
+# Part 1：ブランド選択パネルのDGPを自作する（30点）
 
-### 設定
+## 舞台設定
 
-とある地方路線を考える。次のパラメータで予約プロセスをシミュレートする。
-
-- 販売期間：$T = 60$ 日（$t=60$ が販売開始日、$t=0$ が出発日）
-- 座席数：$C = 30$ 席
-- 1日あたりの客の到着確率：$\bar\lambda = 0.8$
-- 到着した客の購買確率（真のモデル）：
+消費者 $i=1,\dots,N$、週 $t=1,\dots,T$ のパネルを考える。毎週、消費者は「ブランド1」「ブランド2」「買わない（outside）」の3択から1つを選ぶ。効用は
 
 $$
-\Pr(\text{購入} \mid p, \text{到着}) = \frac{\exp(\theta_0 - \alpha p)}{1 + \exp(\theta_0 - \alpha p)}, \qquad \theta_0 = 5.0,\ \ \alpha = 0.05
+u_{i1t} = c_1 + \beta_p\, \text{price}_{1t} + \lambda\, \mathbb{1}[y_{i,t-1}=1] + \mu_{i1} + \varepsilon_{i1t},
+$$
+$$
+u_{i2t} = c_2 + \beta_p\, \text{price}_{2t} + \lambda\, \mathbb{1}[y_{i,t-1}=2] + \mu_{i2} + \varepsilon_{i2t},
 $$
 
-（この $\theta_0, \alpha$ が「真のパラメータ」であり、Part 2ではこれを知らないふりをして推定する。）
+outsideの効用は正規化して0（$\varepsilon_{i0t}$のみ）。$\varepsilon$はType I極値分布（第2回・第11回のlogitと同じ）。$\mu_{i1}, \mu_{i2}$は個人ごとの固定された異質性（ブランドへの好み）、$\lambda$が状態依存の強さである。
 
-### 設問1-1（10点）：一定価格のもとでの予約データ生成
+**真のパラメータ**（あなたはこれを後で推定で回収する）：
 
-まずは航空会社が「価格を動かさない」場合のブッキングカーブを作る。最適固定価格（後述の設問2-4で使う値を先取りしてよいし、適当な水準で構わない。ここでは仮に $p = 90$ 円を使う）を1本の価格として、$T=60$ 日間、毎日「客が到着するか」「到着したら買うか」をシミュレーションし、日々の販売数・残り座席数を記録せよ。
+| 記号 | 意味 | 値 |
+|---|---|---|
+| $c_1, c_2$ | ブランド1・2の定数項 | $-0.3, -0.4$ |
+| $\beta_p$ | 価格係数 | $-1.0$ |
+| $\lambda$ | 状態依存の強さ | $1.0$ |
+| $\sigma_\mu$ | 個人異質性の標準偏差 | $1.2$ |
+
+価格 $\text{price}_{jt}$ は各週iidに引かれるランダムな変動とし、$\mu_i$とも過去の選択とも無相関にしておく（今日は価格の内生性は扱わず、state dependenceと異質性の識別だけに焦点を絞る。価格の内生性は第3回・第4回で扱った通りだ）。
+
+初期条件は、**バーンイン期間を十分長く回して、定常分布に近い状態からデータの記録を始める**ことで作る（第11回の講義ノートと同じ手法。初期条件問題そのものについては講義ノート1.2節を復習せよ）。
+
+## 問1（20点）：DGP関数を完成させる
+
+以下の`simulate_panel_mnl`関数を完成させよ。3択のsoftmax選択確率を計算し、逆関数法で選択を生成する。
 
 ```{r}
-#| label: assign15-part1-setup
 #| eval: false
-# 真のパラメータ
-theta0_true <- 5.0
-alpha_true  <- 0.05
-lambda_bar  <- 0.8
-T_period    <- 60
-C_capacity  <- 30
+softmax_probs <- function(V) {
+  # V: (N x 2) ブランド1・2の効用。outsideの効用は0として先頭列に追加する。
+  V_full <- cbind(0, V)                    # (N x 3)：列1=outside, 列2=brand1, 列3=brand2
+  V_full <- V_full - apply(V_full, 1, max) # 数値安定化（第2回のoverflow対策と同じ）
+  eV <- exp(V_full)
+  eV / rowSums(eV)
+}
 
-p_fixed <- 90  # 一定価格の水準（自分で適当な値を決めてよい）
-
-sigmoid <- function(x) 1 / (1 + exp(-x))
-
-simulate_fixed_price_dgp <- function(seed, T_period, C_capacity, theta0, alpha, lambda_bar, p_fixed) {
+simulate_panel_mnl <- function(N, Tn, burn, lambda, sigma_mu,
+                                price_sd = 0.3, beta_price = -1.0,
+                                const = c(-0.3, -0.4), seed = 1) {
   set.seed(seed)
-  c_remain <- C_capacity
-  records  <- data.frame(day = integer(0), t_remain = integer(0),
-                          arrived = integer(0), purchased = integer(0), c_after = integer(0))
-  for (t in T_period:1) {
-    # ここを埋める：
-    # 1. arrived <- runif(1) < lambda_bar で客の到着を判定する
-    # 2. arrivedがTRUEかつc_remain > 0なら、prob_buy <- sigmoid(theta0 - alpha * p_fixed) を計算し、
-    #    purchased <- as.numeric(runif(1) < prob_buy) で購入を判定する（そうでなければpurchased <- 0）
-    # 3. purchased == 1ならc_remainを1減らす
-    # 4. records に rbind() で1行（day, t_remain, arrived, purchased, c_after）を追加する
-    #    （day = T_period - t + 1、c_after = 更新後のc_remain）
+  mu_i <- matrix(rnorm(N * 2, 0, sigma_mu), N, 2)   # (N x 2) ブランド1・2それぞれの個人異質性
+  y_prev <- rep(0L, N)                              # 0=outside, 1=brand1, 2=brand2
+  total_T <- burn + Tn
+  y_mat <- matrix(0L, N, Tn)
+  price_mat <- array(0, dim = c(N, Tn, 2))
+
+  for (t in 1:total_T) {
+    price_t <- matrix(rnorm(N * 2, 0, price_sd), N, 2)
+    lag1 <- as.numeric(______)                      # 【穴埋め】前期にbrand1を買ったか(0/1)
+    lag2 <- as.numeric(______)                      # 【穴埋め】前期にbrand2を買ったか(0/1)
+    V1 <- const[1] + beta_price * price_t[, 1] + lambda * lag1 + mu_i[, 1]
+    V2 <- const[2] + beta_price * price_t[, 2] + lambda * lag2 + mu_i[, 2]
+    probs <- softmax_probs(cbind(V1, V2))           # (N x 3): outside, brand1, brand2
+    u <- runif(N)
+    cum_probs <- t(apply(probs, 1, cumsum))
+    y_t <- rowSums(u > cum_probs)                    # 0,1,2 のいずれかになる
+
+    if (t > burn) {
+      y_mat[, t - burn] <- y_t
+      price_mat[, t - burn, ] <- price_t
+    }
+    y_prev <- y_t
   }
-  records
+  list(y = y_mat, price = price_mat, mu = mu_i)
 }
 ```
 
 ::: {.callout-tip}
-## ヒント：ループの骨格
+## ヒント：`lag1`・`lag2`の作り方
 
-```r
-for (t in T_period:1) {
-  arrived <- runif(1) < lambda_bar
-  purchased <- 0
-  if (arrived && c_remain > 0) {
-    prob_buy <- sigmoid(theta0 - alpha * p_fixed)
-    purchased <- as.numeric(runif(1) < prob_buy)
-  }
-  if (purchased == 1) c_remain <- c_remain - 1
-  records <- rbind(records, data.frame(
-    day = T_period - t + 1, t_remain = t,
-    arrived = as.numeric(arrived), purchased = purchased, c_after = c_remain
-  ))
-}
-```
-在庫がゼロになった後も日数分だけループは回してよい（その場合は`purchased`が常に0になるようにする）。
+`y_prev`は0（outside）・1（brand1）・2（brand2）のいずれかを取る整数ベクトルだ。「前期にbrand1を買ったか」は`y_prev == 1`という論理ベクトルであり、これを`as.numeric()`で0/1に変換すればよい。
 :::
 
-### 設問1-2（10点）：ブッキングカーブの可視化
+真のパラメータでデータを生成せよ（N=1000, T=20, burnは十分な長さ、例えば30以上）。
 
-設問1-1で生成したデータから、**累積販売数（cumulative bookings）**を縦軸、**販売開始からの日数**を横軸にとった折れ線グラフ（ブッキングカーブ）を描け。あわせて、シミュレーションを5本（異なるseed）走らせて重ね描きし、「同じ価格ルールでも、実現する予約の進み方にはばらつきがある」ことを視覚的に示せ。
+```{r}
+#| eval: false
+N <- 1000; Tn <- 20; BURN <- 30
+lambda_true <- 1.0
+sigma_mu_true <- 1.2
 
-### 設問1-3（10点）：記述統計
+dgp <- simulate_panel_mnl(N, Tn, BURN, lambda = lambda_true, sigma_mu = sigma_mu_true, seed = 141)
+```
 
-生成したデータ（1本でよい）について、以下を計算し、簡単に考察せよ（3〜5行）。
+## 問2（10点）：記述統計
 
-- 最終的な販売数（完売したかどうか）
-- 到着した客のうち、実際に購入した割合（コンバージョン率）
-- 到着したが購入しなかった客の日数分布（在庫切れ前と在庫切れ後で分けて集計できるとなお良い）
+生成したデータについて、次を計算し、表と図で示せ。
+
+(a) 各選択肢（outside, brand1, brand2）の全体シェア。
+(b) ブランド1についての「リピート率」：$P(y_t=1 \mid y_{t-1}=1)$ と $P(y_t=1 \mid y_{t-1}\neq 1)$、およびそのギャップ。
+(c) (b)を棒グラフで可視化せよ（第11回の講義ノート1.3節と同じ形式でよい）。
+
+```{r}
+#| eval: false
+# (a) 全体シェア
+cat("choice shares:\n")
+print(table(dgp$y) / length(dgp$y))
+
+# (b) ブランド1のリピート率
+y_lag <- dgp$y[, -Tn]
+y_now <- dgp$y[, -1]
+p_repeat <- mean(______)                            # 【穴埋め】P(y_t=1 | y_{t-1}=1)
+p_switch <- mean(______)                            # 【穴埋め】P(y_t=1 | y_{t-1}!=1)
+cat("P(brand1 | 前回brand1):", round(p_repeat, 4), "\n")
+cat("P(brand1 | 前回brand1以外):", round(p_switch, 4), "\n")
+cat("リピート率ギャップ:", round(p_repeat - p_switch, 4), "\n")
+
+# (c) 棒グラフで可視化する（wide形式で作ってからpivot_longerでlong形式に変換する）
+df_repeat_wide <- data.frame(prev_brand1 = p_repeat, prev_other = p_switch)
+df_repeat_long <- df_repeat_wide %>%
+  pivot_longer(cols = everything(), names_to = "condition", values_to = "prob") %>%
+  mutate(condition = recode(condition, prev_brand1 = "前回brand1", prev_other = "前回brand1以外"))
+
+ggplot(df_repeat_long, aes(condition, prob, fill = condition)) +
+  geom_col(width = 0.5, show.legend = FALSE) +
+  labs(title = "P(今回brand1 | 前回の選択)", x = NULL, y = "確率")
+```
 
 ::: {.callout-note}
-## 注意：この一定価格データだけでは、Part 2の推定が難しくなる
+## ヒント：講義ノートとの違い、そして2段階の条件抽出に注意
 
-設問1-1のように**本当に1つの価格だけ**で予約データを生成すると、価格に変動（分散）が無いために、Part 2で購買確率の式にある $\theta_0$ と $\alpha$ の**両方を同時に識別することができない**（価格が動かなければ、価格への反応の大きさ$\alpha$を測りようがない）。これは第2回・第3回で学んだ「変数のばらつきが無いと係数は推定できない」という識別の基本問題そのものだ。
+講義ノートは2択（買う/買わない）だったので、リピート率は単純だった。ここは3択（0=outside, 1=brand1, 2=brand2）なので、「ブランド1について」のリピート率（brand1を買った翌週もbrand1を買うか）に焦点を絞ればよい。ブランド2についても同様の統計を計算してもよいが、必須ではない（配点はブランド1のみで満点）。
 
-そこで、設問1-1・1-2・1-3は「一定価格のときのブッキングカーブがどう見えるか」を体感するために行うが、**Part 2で使うデータは、次の設問1-4で作るランダム価格実験のデータに切り替える**。これは通常の観察価格を真似たDGPではない。価格を潜在的な需要ショックから独立に割り当て、価格反応を実験的に識別するための教材上の設計である。実務の曜日価格や早期割引は需要予測と連動しうるので、単に価格が動いているだけでは同じ識別は得られない。
+**注意**：`y_now`は0/1/2のいずれかを取るカテゴリ変数なので、`mean(y_now[y_lag == 1])`のように書くと「brand1を選んだ確率」ではなく「y_nowの値（0,1,2）そのものの平均」を計算してしまい、1を超える意味のない値が出る（典型的なバグ）。正しくは、まず`y_lag == 1`で「前回brand1を買った人」に絞り込み、そのうえで`== 1`により「今回もbrand1を買ったか」を判定する、**2段階の条件抽出**が必要である：`mean(y_now[y_lag == 1] == 1)`という形になる。
 :::
 
-### 設問1-4（配点は上記10点に含む、必須）：ランダム価格実験のDGP
+---
 
-設問1-1のシミュレーション関数を改造し、価格を「基準価格 $\bar p$ の $\pm 15\%$ の範囲で、5段階（$-15\%, -7.5\%, 0\%, +7.5\%, +15\%$）のいずれかへ毎日ランダムに割り当てる」ように変更せよ。この割当は当日の潜在購買結果から独立な**価格実験**である。基準価格 $\bar p$ は設問2-4で求める最適固定価格に近い値（目安：90前後）を使ってよい。
+# Part 2：推定・placebo・買いだめ（70点）
+
+## 問3（15点）：naiveなpooled multinomial logitでlambda_hatの過大評価を確認する
+
+Part 1で生成したデータに、ラグ選択ダミーを入れたpooled multinomial logitを当てはめる。**ヒント**：`fixest::feglm`は二値のbinomialには使えるが、3択のmultinomial logitを直接推定する関数はwhitelistに無い。そこで、自作のニュートン法MLEを使う（3択softmaxの尤度を手で最大化する）。以下の骨格を完成させよ。
 
 ```{r}
-#| label: assign15-part1-variation
 #| eval: false
-price_variation_pcts <- c(-0.15, -0.075, 0, 0.075, 0.15)
+# 3択softmax MLEを自作する（4パラメータ: c1, c2, beta_p, lambda）。
+# 尤度: 各観測についてP(選んだ選択肢)のlogを足し合わせる。
+mnl_loglik <- function(theta, y, p1, p2, lag1, lag2) {
+  c1 <- theta[1]; c2 <- theta[2]; bp <- theta[3]; lam <- theta[4]
+  V1 <- c1 + bp * p1 + lam * lag1
+  V2 <- c2 + bp * p2 + lam * lag2
+  V_full <- cbind(0, V1, V2)
+  V_full <- V_full - apply(V_full, 1, max)
+  eV <- exp(V_full)
+  probs <- eV / rowSums(eV)
+  n <- length(y)
+  # y=0->列1, y=1->列2, y=2->列3 に対応させてlogを取る
+  chosen_probs <- probs[cbind(1:n, y + 1)]
+  sum(log(pmax(chosen_probs, 1e-300)))
+}
 
-simulate_varying_price_dgp <- function(seed, T_period, C_capacity, theta0, alpha, lambda_bar,
-                                        p_base, variation_pcts) {
+# ニュートン法で最大化する（勾配・ヘシアンを数値微分で近似してもよいし、
+# 解析的スコア関数を書いてもよい。ここでは数値最適化`optim`を使う簡易版を示す）
+mnl_mle <- function(y, p1, p2, lag1, lag2) {
+  neg_ll <- function(theta) -mnl_loglik(theta, y, p1, p2, lag1, lag2)
+  opt <- optim(par = c(0, 0, 0, 0), fn = neg_ll, method = "BFGS")
+  opt$par
+}
+
+build_pooled_mnl_df <- function(sim) {
+  Nn <- dim(sim$y)[1]; Tn <- dim(sim$y)[2]
+  y_lag <- sim$y[, -Tn]; y_now <- sim$y[, -1]
+  price_now <- sim$price[, -1, ]
+  list(
+    y    = as.vector(y_now),
+    p1   = as.vector(price_now[, , 1]),
+    p2   = as.vector(price_now[, , 2]),
+    lag1 = as.numeric(as.vector(______)),           # 【穴埋め】前期選択がbrand1(=1)か
+    lag2 = as.numeric(as.vector(______))            # 【穴埋め】前期選択がbrand2(=2)か
+  )
+}
+
+df_naive <- build_pooled_mnl_df(dgp)
+theta_naive <- mnl_mle(df_naive$y, df_naive$p1, df_naive$p2, df_naive$lag1, df_naive$lag2)
+cat("estimated (c1, c2, beta_p, lambda):\n")
+print(round(theta_naive, 3))
+cat("true lambda =", lambda_true, "\n")
+```
+
+推定された$\hat\lambda$は真値1.0にどれくらい近いか（あるいは遠いか）を確認せよ。**Part 1のDGPは真の状態依存（$\lambda=1.0$）と個人異質性（$\sigma_\mu=1.2$）の両方を持つ現実的な設定**であることに注意せよ。したがって、naiveなpooled logitの$\hat\lambda$は真値1.0にきちんと一致するのではなく、**真値をかなり上回る**はずだ（異質性の分だけ$\lambda$に上乗せされてしまうため）。もし$\hat\lambda$が2.0を超えるような極端な値になっても、それは推定の失敗ではなく、講義ノートで学んだ「naive推定は異質性を状態依存と取り違える」というメカニズムが働いている証拠である。
+
+::: {.callout-tip}
+## ヒント：optimが収束しない・変な値が出る場合
+
+`optim`の初期値をすべて0にしているが、収束しない場合は初期値を変えてみるか、`method = "Nelder-Mead"`を試すとよい。また、`BFGS`は勾配を数値微分で近似するため多少時間がかかるが、この規模のデータ（N=1000×T=19程度）なら数秒〜数十秒で終わるはずだ。
+:::
+
+## 問4（15点）：Wooldridge型CREで残差異質性を積分する
+
+単に初期選択と個人内平均価格をpooled MNLへ加えるだけでは、残差異質性をゼロと置いている。ここでは
+
+$$
+\mu_{ij}=\rho_{0j}\mathbb 1[y_{i0}=j]+\rho_{pj}\bar p_{ij}+r_{ij},
+\qquad r_{ij}\stackrel{ind}{\sim}N(0,\sigma_r^2)
+$$
+
+と置き、個人内の各期の選択確率を掛けてから $(r_{i1},r_{i2})$ を積分する。以下の5点Gauss--Hermite求積を完成させよ。
+
+```{r}
+#| eval: false
+normal_gh <- function(n = 5) {
+  J <- matrix(0, n, n)
+  off <- sqrt((1:(n - 1)) / 2)
+  J[cbind(1:(n - 1), 2:n)] <- off
+  J[cbind(2:n, 1:(n - 1))] <- off
+  eg <- eigen(J, symmetric = TRUE)
+  ord <- order(eg$values)
+  list(z = sqrt(2) * eg$values[ord], w = eg$vectors[1, ord]^2)
+}
+
+build_cre_mnl_panel <- function(sim) {
+  Tm <- dim(sim$y)[2]
+  list(
+    y = sim$y[, -1, drop = FALSE],
+    p1 = sim$price[, -1, 1, drop = FALSE][, , 1],
+    p2 = sim$price[, -1, 2, drop = FALSE][, , 1],
+    lag1 = 1 * (sim$y[, -Tm, drop = FALSE] == 1),
+    lag2 = 1 * (sim$y[, -Tm, drop = FALSE] == 2),
+    y0_1 = 1 * (sim$y[, 1] == 1),
+    y0_2 = 1 * (sim$y[, 1] == 2),
+    pbar1 = rowMeans(sim$price[, -1, 1]),
+    pbar2 = rowMeans(sim$price[, -1, 2])
+  )
+}
+
+mnl_cre_loglik <- function(theta, d, gh) {
+  c1 <- theta[1]; c2 <- theta[2]; bp <- theta[3]; lam <- theta[4]
+  r01 <- theta[5]; r02 <- theta[6]; rp1 <- theta[7]; rp2 <- theta[8]
+  sigma_r <- exp(theta[9])
+  base1 <- c1 + bp*d$p1 + lam*d$lag1 + r01*d$y0_1 + rp1*d$pbar1
+  base2 <- c2 + bp*d$p2 + lam*d$lag2 + r02*d$y0_2 + rp2*d$pbar2
+  log_terms <- matrix(NA_real_, nrow(d$y), length(gh$z)^2)
+  k <- 0
+  for (q1 in seq_along(gh$z)) for (q2 in seq_along(gh$z)) {
+    k <- k + 1
+    V1 <- base1 + sigma_r * gh$z[q1]
+    V2 <- base2 + sigma_r * gh$z[q2]
+    mx <- pmax(0, V1, V2)
+    logden <- mx + log(exp(-mx) + exp(V1 - mx) + exp(V2 - mx))
+    chosen_v <- ______  # 【穴埋め】outsideなら0、brand1ならV1、brand2ならV2
+    log_terms[, k] <- rowSums(chosen_v - logden) + log(gh$w[q1]) + log(gh$w[q2])
+  }
+  m <- apply(log_terms, 1, max)
+  sum(m + log(rowSums(exp(log_terms - m))))
+}
+
+mnl_mle_cre <- function(sim, start_lambda) {
+  d <- build_cre_mnl_panel(sim); gh <- normal_gh(5)
+  start <- c(-0.3, -0.4, -1, start_lambda, 0, 0, 0, 0, log(1))
+  opt <- optim(start, function(th) -mnl_cre_loglik(th, d, gh),
+               method = "BFGS", control = list(maxit = 250, reltol = 1e-7))
+  stopifnot(opt$convergence == 0)
+  opt$par
+}
+
+theta_cre <- mnl_mle_cre(dgp, theta_naive[4])
+cat("naive lambda_hat:", round(theta_naive[4], 3), "\n")
+cat("CRE lambda_hat:  ", round(theta_cre[4], 3), "\n")
+cat("CRE sigma_r_hat:", round(exp(theta_cre[9]), 3), "\n")
+cat("true lambda:     ", lambda_true, "\n")
+```
+
+$\hat\lambda$が真値へ近づいたかを報告し、求積点を3点・7点に変えた感度も確認せよ。分布指定が近似なので、必ず真値へ完全一致するとは限らない。
+
+## 問5（20点）：placebo実験——見せかけの状態依存を自分で作る
+
+真の$\lambda=0$、強い個人異質性だけを持つデータを生成し、naive推定とCREを比較せよ。
+
+```{r}
+#| eval: false
+dgp_placebo <- simulate_panel_mnl(N, Tn, BURN, lambda = ______,
+                                  sigma_mu = ______, seed = 142)  # 【穴埋め】
+
+df_placebo <- build_pooled_mnl_df(dgp_placebo)
+theta_placebo_naive <- mnl_mle(df_placebo$y, df_placebo$p1, df_placebo$p2,
+                                df_placebo$lag1, df_placebo$lag2)
+theta_placebo_cre <- mnl_mle_cre(dgp_placebo, theta_placebo_naive[4])
+
+cat("placebo true lambda: ", 0, "\n")
+cat("placebo naive lambda:", round(theta_placebo_naive[4], 3), "\n")
+cat("placebo CRE lambda:  ", round(theta_placebo_cre[4], 3), "\n")
+```
+
+結果を表または図で示し、(i) なぜnaive推定が偽の状態依存を生むのか、(ii) なぜ初期値を足すだけでなく個人尤度で残差REを積分するのか、(iii) CREにも分布誤指定リスクがあること、を3〜5文で説明せよ。
+
+## 問6（15点）：買いだめDPと反実仮想
+
+以下は、講義ノート3.2節の在庫DPを、**在庫上限・購入上限が異なるパラメータ**で書いた骨格である。完成させ、(a) 政策関数の確認、(b) セール頻度を2倍にする反実仮想での売上・利益変化、(c) 短期/長期弾力性を報告せよ。価格変化が大きいため、(c)はlog-log回帰と尺度をそろえて $\log(Q_1/Q_0)/\log(P_1/P_0)$ で定義する。
+
+```{r}
+#| eval: false
+Xmax <- 6; Amax <- 4
+beta_dp <- 0.95
+u_consume <- 2.5
+c_hold <- 0.10
+stockout_cost <- 1.8
+p_regular <- 1.00
+p_sale <- 0.70            # 30%引き（講義ノートより深いセール）
+sale_prob <- 1/10          # セール頻度（講義ノートより低頻度）
+q_base <- 0.55; q_slope <- 0.025
+
+q_of_x <- function(x) pmin(q_base + q_slope * x, 0.95)
+states <- 0:Xmax
+actions <- 0:Amax
+
+expected_flow_continuation <- function(x, a, p, V) {
+  post <- x + a
+  q <- q_of_x(post)
+  val_consume <- {
+    consumption <- as.numeric(post >= 1)
+    end_inv <- post - consumption
+    cost <- p * a + c_hold * end_inv
+    benefit <- if (post >= 1) u_consume else -stockout_cost
+    benefit - cost + beta_dp * V[end_inv + 1]
+  }
+  val_noconsume <- {
+    end_inv <- post
+    cost <- p * a + c_hold * end_inv
+    -cost + beta_dp * V[end_inv + 1]
+  }
+  q * val_consume + (1 - q) * val_noconsume
+}
+
+# 【穴埋め】sale_probを引数化し、任意のセール頻度でDPを解けるようにする
+solve_inventory_dp_general <- function(sale_prob_arg, tol = 1e-10, maxit = 3000) {
+  V <- rep(0, Xmax + 1)
+  prices <- c(p_regular, p_sale)
+  probs_price <- c(______, ______)                  # 【穴埋め】(1-sale_prob_arg, sale_prob_arg)
+  policy <- matrix(0L, 2, Xmax + 1)
+  for (it in 1:maxit) {
+    pol_new <- matrix(0L, 2, Xmax + 1)
+    for (pi_idx in 1:2) {
+      p <- prices[pi_idx]
+      for (xi in seq_along(states)) {
+        x <- states[xi]
+        best_val <- -Inf; best_a <- 0
+        for (a in actions) {
+          if (x + a > Xmax) next
+          val <- expected_flow_continuation(x, a, p, V)
+          if (val > best_val) { best_val <- val; best_a <- a }
+        }
+        pol_new[pi_idx, xi] <- best_a
+      }
+    }
+    V_new <- numeric(Xmax + 1)
+    for (xi in seq_along(states)) {
+      x <- states[xi]
+      v_x <- 0
+      for (pi_idx in 1:2) {
+        a <- pol_new[pi_idx, xi]
+        v_x <- v_x + probs_price[pi_idx] * expected_flow_continuation(x, a, prices[pi_idx], V)
+      }
+      V_new[xi] <- v_x
+    }
+    err <- max(abs(V_new - V))
+    V <- V_new; policy <- pol_new
+    if (err < tol) break
+  }
+  list(V = V, policy = policy, iters = it)
+}
+
+dp_base   <- solve_inventory_dp_general(1/10)
+dp_double <- solve_inventory_dp_general(1/5)      # セール頻度2倍
+
+cat("通常頻度(1/10)での政策関数(通常価格):\n"); print(dp_base$policy[1, ])
+cat("通常頻度(1/10)での政策関数(セール価格):\n"); print(dp_base$policy[2, ])
+```
+
+```{r}
+#| eval: false
+# (b) セール頻度2倍の反実仮想：総販売数量・収益・利益を比較する
+simulate_calendar_general <- function(N_hh, Tn, sale_bool, policy, sale_prob_arg, seed = 1, burn_in = 120) {
   set.seed(seed)
-  c_remain <- C_capacity
-  prices_obs   <- numeric(0)
-  purchase_obs <- numeric(0)
-  for (t in T_period:1) {
-    if (c_remain == 0) break
-    pct <- sample(variation_pcts, 1)
-    p   <- p_base * (1 + pct)
-    # ここを埋める：設問1-1と同じロジックで到着・購入を判定する。
-    # 到着した客については、購入したか否かにかかわらずprices_obsとpurchase_obsに
-    # p・purchased（0/1）を追加する。到着しなかった期・在庫が既にない期は記録しなくてよい。
-    # 購入されたらc_remainを1減らす。
+  x <- rep(0L, N_hh)
+  for (t in 1:burn_in) {
+    is_sale <- runif(1) < sale_prob_arg
+    a <- if (is_sale) policy[2, x + 1] else policy[1, x + 1]
+    post <- x + a
+    q <- q_of_x(post)
+    occ <- runif(N_hh) < q
+    consumption <- as.integer(occ & post >= 1)
+    x <- post - consumption
   }
-  list(prices = prices_obs, purchase = purchase_obs)
+  units_sold <- numeric(Tn); revenue <- numeric(Tn)
+  for (t in 1:Tn) {
+    on_sale <- sale_bool[t]
+    p <- if (on_sale) p_sale else p_regular
+    a <- if (on_sale) policy[2, x + 1] else policy[1, x + 1]
+    units_sold[t] <- sum(a)
+    revenue[t] <- sum(a) * p
+    post <- x + a
+    q <- q_of_x(post)
+    occ <- runif(N_hh) < q
+    consumption <- as.integer(occ & post >= 1)
+    x <- post - consumption
+  }
+  list(units = units_sold, revenue = revenue)
+}
+
+unit_cost <- 0.40      # 限界費用（利益計算用）
+N_hh <- 15000
+Tprobe <- 300
+
+set.seed(11)
+sale_bool_base   <- runif(Tprobe) < 1/10
+set.seed(11)
+sale_bool_double <- runif(Tprobe) < 1/5
+
+res_base   <- simulate_calendar_general(N_hh, Tprobe, sale_bool_base,   dp_base$policy,   1/10, seed = 321)
+res_double <- simulate_calendar_general(N_hh, Tprobe, sale_bool_double, dp_double$policy, 1/5,  seed = 321)
+
+window <- 20:Tprobe
+total_units_base   <- sum(res_base$units[window])
+total_units_double <- sum(res_double$units[window])
+profit_base   <- sum(res_base$revenue[window])   - total_units_base   * unit_cost
+profit_double <- sum(res_double$revenue[window]) - total_units_double * unit_cost
+
+cat("総販売数量の変化(%):", round((total_units_double/total_units_base - 1) * 100, 2), "\n")
+cat("利益の変化(%):", round((profit_double/profit_base - 1) * 100, 2), "\n")
+```
+
+```{r}
+#| eval: false
+# (c) 短期・長期弾力性
+units_sale_event <- simulate_calendar_general(N_hh, 25, c(rep(FALSE, 9), TRUE, rep(FALSE, 15)),
+                                               dp_base$policy, 1/10, seed = 42)$units
+units_no_event   <- simulate_calendar_general(N_hh, 25, rep(FALSE, 25),
+                                               dp_base$policy, 1/10, seed = 42)$units
+log_price_change <- log(p_sale / p_regular)
+sr_log_q_change <- log(units_sale_event[10] / units_no_event[10])
+sr_elasticity <- sr_log_q_change / log_price_change
+
+stationary_units <- function(always_sale, seed) {
+  Tp <- 60
+  sale_bool <- rep(always_sale, Tp)
+  cf_prob <- if (always_sale) 1 else 0
+  policy_use <- solve_inventory_dp_general(cf_prob)$policy
+  u <- simulate_calendar_general(N_hh, Tp, sale_bool, policy_use,
+                                 cf_prob, seed = seed, burn_in = 150)$units
+  mean(tail(u, 15))
+}
+units_permanent_sale    <- stationary_units(TRUE,  seed = 99)
+units_permanent_regular <- stationary_units(FALSE, seed = 99)
+lr_log_q_change <- log(units_permanent_sale / units_permanent_regular)
+lr_elasticity <- lr_log_q_change / log_price_change
+
+cat("短期弾力性:", round(sr_elasticity, 3), "\n")
+cat("長期弾力性:", round(lr_elasticity, 3), "\n")
+if (abs(lr_elasticity) > 1e-10) {
+  cat("短期/長期の比:", round(sr_elasticity / lr_elasticity, 1), "倍\n")
+} else {
+  cat("長期弾力性が0なので比は定義できない\n")
 }
 ```
 
-このデータ（`prices`, `purchase`）を Part 2 で使う。
+::: {.callout-tip}
+## ヒント：恒久反実仮想では政策関数も変わる
+
+「今週たまたまセール」と「今後ずっとセール」は別の情報集合である。恒久セールなら`sale_prob_arg=1`、恒久通常価格なら`0`としてDPを解き直し、その政策関数の下でバーンインも同じ価格レジームにする。
+:::
+
+## 問7（5点）：経営含意3行
+
+問3〜5の$\lambda$の推定結果を踏まえて、「新規顧客への初回割引に投資すべきか」という問いに、**3行以内**で答えよ。あなたのシミュレーションで回収された$\hat\lambda$（naiveとCRE、および真値）を根拠として引用すること。ただし、投資判断には、値引きによる因果的な獲得増、値引き・獲得費用、将来マージン、ベースライン継続率と顧客異質性、離脱、競合反応を合わせた増分NPVが必要だと明記せよ。
+
+::: {.callout-note}
+## 書き方のヒント
+
+「本課題のシミュレーションでは真の$\lambda$は◯◯、naive推定は△△、CREは□□だった。naive値だけで将来購買を予測すると〜〜のリスクがある。実務では推定感度に加え、獲得費用と将来マージンを使ってNPVを比較する」という骨格で書くとよい。
+:::
 
 ---
 
-## Part 2：推定・DP・収益比較（70点）
+## 提出方法
 
-### 設問2-1（15点）：MLEで価格係数 $\alpha$ を推定する
+- この`.qmd`の穴埋め（`______`と`#| eval: false`）をすべて埋め、`#| eval: false`を外して最後まで render できる状態にする。
+- 各問の出力（表・図）とコメントを含めること。
+- render した HTML を提出。
 
-設問1-4で生成した（到着かつ観測された客の）価格と購買の記録から、$(\theta_0, \alpha)$ を最尤推定せよ。第2回・Lecture 11本編で使ったニュートン法（解析的勾配・ヘシアン）を自分で実装するか、`optim()`を使ってもよい（ヒントに両方の骨格を用意する）。
+::: {.callout-important}
+## 配点（合計100点）
 
-::: {.callout-tip}
-## ヒント：`optim()`を使う場合
-
-```{r}
-#| eval: false
-neg_loglik <- function(theta, prices, purchase) {
-  theta0 <- theta[1]; alpha <- theta[2]
-  u <- theta0 - alpha * prices
-  p_hat <- 1 / (1 + exp(-u))
-  -sum(purchase * log(p_hat) + (1 - purchase) * log(1 - p_hat))
-}
-
-# ここを埋める：optim()のprices, purchase引数に、設問1-4で生成したdgp_data$prices, dgp_data$purchase
-# （変数名は自分のコードに合わせる）を渡す
-opt_result <- optim(par = c(0, 0.01), fn = neg_loglik,
-                     prices = dgp_data$prices, purchase = dgp_data$purchase, method = "BFGS")
-theta0_hat <- opt_result$par[1]
-alpha_hat  <- opt_result$par[2]
-```
-
-ニュートン法で自作したい場合は、Lecture 11本編の `fit_logit_newton()` を参考にしてよい（ロジットの対数尤度が大域的に凹であることを使うと、解析的な勾配・ヘシアンによる更新が数回で収束する）。
+- 問1（20）：DGP関数（softmax・逆関数法での選択生成）の完成
+- 問2（10）：記述統計（シェア・リピート率）と可視化
+- 問3（15）：naiveなpooled multinomial logitの実装とlambda_hat過大評価の確認
+- 問4（15）：Wooldridge型CREの個人尤度とGauss--Hermite積分
+- 問5（20）：placebo DGPの自作、naive/CREでの見せかけの状態依存の確認と解釈
+- 問6（15）：買いだめDPの完成、セール頻度2倍の反実仮想、短期・長期弾力性の報告
+- 問7（5）：経営含意3行（数値を根拠に）
 :::
-
-推定値 $\hat\theta_0, \hat\alpha$ を、真の値 $\theta_0=5.0, \alpha=0.05$ と比較して表にまとめよ。
-
-### 設問2-2（15点）：$(\hat\theta_0,\hat\alpha)$ でbackward inductionを解き、価格政策のヒートマップを描く
-
-設問2-1で得た $\hat\theta_0, \hat\alpha$ を真のパラメータだと仮定して、Lecture 11本編と同じ形のBellman方程式
-
-$$
-V(t,c) = \max_p \Big\{ \lambda(p)\big[p + V(t-1,c-1)\big] + (1-\lambda(p))V(t-1,c) \Big\}
-$$
-
-をbackward inductionで解け（$\lambda(p) = \bar\lambda \cdot \text{sigmoid}(\hat\theta_0 - \hat\alpha p)$）。得られた最適価格政策 $\hat p^*(t,c)$ を、残り期間×残り座席のヒートマップとして描け。
-
-まず1期のevent treeを数式へ対応させると、売れる枝は確率 $\lambda(p)$・今期収入 $p$・次期状態 $(t-1,c-1)$、売れない枝は確率 $1-\lambda(p)$・今期収入0・次期状態 $(t-1,c)$ である。「確率×（今期収入＋継続価値）」を2枝について足してから最大化する。
-
-::: {.callout-tip}
-## ヒント：DP関数の骨格（Lecture 11本編と同じ形）
-
-```{r}
-#| eval: false
-solve_dp <- function(T_period, C_capacity, theta0, alpha, lambda_bar, p_grid) {
-  V      <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  pstar  <- matrix(NA_real_, nrow = T_period + 1, ncol = C_capacity + 1)
-  lamstar <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  lam_grid <- lambda_bar * (1 / (1 + exp(-(theta0 - alpha * p_grid))))
-
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      # Bellman方程式の右辺をそのまま評価すること
-      # （V(t-1,c-1)-V(t-1,c)の差分に簡略化すると符号ミスを起こしやすいので避ける）
-      # V[t, c]     はV(t-1, c-1)（購入時：1期進み、在庫が1つ減る）
-      # V[t, c + 1] はV(t-1, c)  （非購入時：1期進み、在庫は変わらない）
-      # ここを埋める：obj <- lam_grid * (p_grid + V[t, c]) + (1 - lam_grid) * V[t, c + 1]
-      best_idx <- which.max(obj)
-      V[t + 1, c + 1]      <- obj[best_idx]
-      pstar[t + 1, c + 1]  <- p_grid[best_idx]
-      lamstar[t + 1, c + 1] <- lam_grid[best_idx]
-    }
-    V[t + 1, 1] <- 0
-  }
-  list(V = V, pstar = pstar, lamstar = lamstar)
-}
-```
-
-**Rの索引に注意**：状態 $t=0,\dots,T$、$c=0,\dots,C$ に対して、R行列の添字は `t+1`, `c+1` を使う（0始まりの状態を1始まりの行列索引にずらす）。Lecture 11本編の注意書きを読み返しておくこと。
-
-なお、今期の販売判断に入るbid priceは $b(t,c)=V(t-1,c)-V(t-1,c-1)$ である。同時点の差 $V(t,c)-V(t,c-1)$ は「期首に追加1席を持つ価値」だが、今期の販売機会費用とは時間添字が異なる。条件付き購買確率を $s(p)=\operatorname{logit}^{-1}(\theta_0-\alpha p)$ とすると、連続価格の内部解は $p^*(t,c)=b(t,c)+1/[\alpha\{1-s(p^*(t,c))\}]$ であり、「静学最適価格＋bid price」という足し算ではない。
-:::
-
-### 設問2-3（15点）：推定誤差のコスト — 推定需要パラメータの政策 vs 真の需要パラメータの政策
-
-次の3つを計算し、比較せよ。
-
-1. **真のパラメータ** $(\theta_0, \alpha) = (5.0, 0.05)$ でbackward inductionを解いた場合の価格政策 $p^*(t,c)$ と、その期待収益 $V(T,C)$。
-2. **設問2-2の推定政策** $\hat p^*(t,c)$ を、**真のモデルの上で**評価したときの期待収益（真のパラメータでの購買確率を使い、行動だけ $\hat p^*(t,c)$ に従わせる）。
-3. 1と2の差（収益ロス）を金額と%の両方で報告せよ。
-
-::: {.callout-tip}
-## ヒント：政策を真のモデルで評価する関数（このまま使ってよい）
-
-```{r}
-#| eval: false
-evaluate_policy_on_true_model <- function(pstar_policy, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      p <- pstar_policy[t + 1, c + 1]
-      lam_true <- lambda_bar * (1 / (1 + exp(-(theta0 - alpha * p))))
-      W[t + 1, c + 1] <- lam_true * (p + W[t, c]) + (1 - lam_true) * W[t, c + 1]
-    }
-    W[t + 1, 1] <- 0
-  }
-  W[T_period + 1, C_capacity + 1]
-}
-```
-:::
-
-### 設問2-4（10点）：最適固定価格との比較
-
-真のパラメータのもとで、期間中ずっと同じ価格を使い続ける「最適固定価格」を求め（価格のグリッドサーチでよい）、その期待収益を計算せよ。設問2-3の1（真の動的最適収益）と比較し、**動的価格化によって得られる収益リフト（%）**を報告せよ。
-
-::: {.callout-tip}
-## ヒント：固定価格の評価関数（このまま使ってよい）
-
-```{r}
-#| eval: false
-evaluate_fixed_price <- function(p, T_period, C_capacity, theta0, alpha, lambda_bar) {
-  lam <- lambda_bar * (1 / (1 + exp(-(theta0 - alpha * p))))
-  W <- matrix(0, nrow = T_period + 1, ncol = C_capacity + 1)
-  for (t in 1:T_period) {
-    for (c in 1:C_capacity) {
-      W[t + 1, c + 1] <- lam * (p + W[t, c]) + (1 - lam) * W[t, c + 1]
-    }
-    W[t + 1, 1] <- 0
-  }
-  W[T_period + 1, C_capacity + 1]
-}
-# fixed_p_grid <- seq(1, 300, length.out = 150) に対してsapplyし、最大値を探す
-```
-:::
-
-### 設問2-5（10点）：モンテカルロで収益ロスの分布を見る
-
-設問1-4の**ランダム価格実験**のデータ生成から設問2-3の収益ロス計算までの一連の流れを**1つの関数にまとめ**、乱数シードを変えながら**200回繰り返せ**。得られた $(\hat\theta_0,\hat\alpha)$ と収益ロスについて、
-
-- $\hat\theta_0$ の標本分布（ヒストグラム）
-- $\hat\alpha$ の標本分布（ヒストグラム）
-- 収益ロスの分布（ヒストグラム）
-
-を描き、各推定値について平均・標準偏差を、収益ロスについて平均・中央値・標準偏差を報告せよ。
-
-::: {.callout-tip}
-## ヒント：モンテカルロループの骨格
-
-```{r}
-#| eval: false
-n_mc <- 200
-theta0_hat_vec   <- rep(NA_real_, n_mc)
-alpha_hat_vec    <- rep(NA_real_, n_mc)
-revenue_loss_vec <- rep(NA_real_, n_mc)
-
-for (m in 1:n_mc) {
-  # 1. データ生成：設問1-4の simulate_varying_price_dgp() を、
-  #    seed = 10000 + m、その他の引数は共通の設定（theta0_true, alpha_true, lambda_bar,
-  #    T_period, C_capacity, p_base, price_variation_pcts）で呼び出す
-
-  # 2. 生成された価格に十分なばらつきがあるか確認する（無い場合や観測数が少なすぎる場合は
-  #    このmをスキップして次のmに進む。各記録用ベクトルはNAのままにする）
-
-  # 3. MLE推定：設問2-1の方法でtheta0_hat, alpha_hatを求める
-  #    （alpha_hatが0以下・非有限・極端に大きい場合も「推定失敗」としてスキップする）
-
-  # 4. 推定したtheta0_hatとalpha_hatでDPを解く：設問2-2のsolve_dp()を呼び出す
-
-  # 5. 真のモデルで評価する：設問2-3のevaluate_policy_on_true_model()を使い、
-  #    真の動的最適収益との差（収益ロス）を計算する
-
-  # theta0_hat_vec[m]   <- (求めたtheta0_hat)
-  # alpha_hat_vec[m]    <- (求めたalpha_hat)
-  # revenue_loss_vec[m] <- (求めた収益ロス)
-}
-```
-推定が不安定（$\hat\alpha \le 0$ など）になった回はスキップしてよいが、その回数も報告すること。
-:::
-
-### 設問2-6（5点）：経営含意
-
-以下を踏まえて、3行以内（あるいは1段落）で経営への含意をまとめよ。
-
-- 動的価格は固定価格に対してどれだけの収益改善をもたらすか。
-- 推定誤差はどの程度、収益に影響するか。「1路線・1シーズン分」のデータだけで自信を持ってRMを導入してよいか。
-- RM導入を検討する部署に対して、データ収集・実験設計の観点から1つ提案するとしたら何か。
-
----
-
-## 提出物
-
-- 実行可能な `.qmd`（またはレンダリング済みhtml）
-- 各設問の答え（数値・図・考察）
-
-配点は Part 1（30点）+ Part 2（70点）の合計100点。部分点は、各設問で求めた実装・検算・解釈がどこまで揃っているかに応じて付与する。

@@ -1,5 +1,5 @@
 ---
-title: "Lecture 9：将来を考えた選択と動学的離散選択モデル"
+title: "Lecture 9：動的計画法（Dynamic programming）"
 subtitle: "計量経済学II"
 author: "Kei Ikegami"
 lang: ja
@@ -41,7 +41,8 @@ options(scipen = 8)
 # 図はファイルに書き出さず、本文中にSVGとして埋め込む。
 # 各段を左から順に並べる。左の枝が維持、右の枝が交換。
 bus_tree <- function(id, alt, top, bottom, fees, selected = integer(),
-                     marked = integer(), muted = integer(), play = FALSE) {
+                     marked = integer(), muted = integer(), play = FALSE,
+                     show_payment = FALSE) {
   n <- length(top)
   stopifnot(n %in% c(3,7,15), length(bottom) == n, length(fees) == n-1)
   width <- if (n == 15) 800 else 680
@@ -67,10 +68,15 @@ bus_tree <- function(id, alt, top, bottom, fees, selected = integer(),
     out('<g class="branch %s" data-edge="%d">',state,i)
     out('<path class="link9" d="M%d %d V%d H%d V%d"/>',xx[p],yy[p]+66,y-64,x,y-7)
     out('<path class="tip9" d="M%d %d h14 l-7 10 Z"/>',x-7,y-11)
-    lab_width <- if (depth[i]==3) 84 else 112
+    lab_width <- if (show_payment) 236 else if (depth[i]==3) 84 else 112
     out('<rect x="%d" y="%d" width="%d" height="31" rx="8" fill="white"/>',x-lab_width/2,y-53,lab_width)
-    out('<text x="%d" y="%d">%s%s%d</text></g>',x,y-30,
-        if (i%%2==0) "維持" else "交換",if (depth[i]==3) " " else "　",fees[i-1])
+    action_label <- if (i%%2==0) "維持" else "交換"
+    label <- if (show_payment) {
+      sprintf("%sして %d を払う", action_label, fees[i-1])
+    } else {
+      paste0(action_label, if (depth[i]==3) " " else "　", fees[i-1])
+    }
+    out('<text x="%d" y="%d">%s</text></g>',x,y-30,label)
   }
   for (i in seq_len(n)) {
     state <- if (i %in% marked) "chosen" else if (i %in% muted) "muted" else if (i==1) "start" else ""
@@ -154,6 +160,9 @@ math[display="block"] {max-width:100%;overflow-x:auto;overflow-y:hidden;padding:
   .bus9 .below9 {font-size:24px}
   .bus9 .stop9[data-node="2"] .above9,.bus9 .stop9[data-node="3"] .above9 {font-size:20px}
   .bus9-scroll {scrollbar-width:thin}
+  #tomorrow9 .branch text {font-size:26px}
+  #tomorrow9 .stop9 .above9 {font-size:24px}
+  #tomorrow9 .stop9 .below9 {font-size:27px}
 }
 @media print {#drive9 .bus9-scroll svg {min-width:0}.bus9-panel,.runner9 {display:none!important}.bus9-scroll {overflow:visible}}
 </style>
@@ -640,19 +649,18 @@ $$
 #| echo: false
 #| output: asis
 # 本文のコードから、オフラインでも保存できる演習用スクリプトを作る。
-path_steps <- lapply(sprintf("path-%02d", 1:13), function(label) {
+path_steps <- lapply(sprintf("path-%02d", 1:11), function(label) {
   code <- knitr::knit_code$get(label)
   stopifnot(length(code) > 0)
   paste(code[!grepl("^#\\|", code)], collapse = "\n")
 })
 path_script <- paste(c("# 計量経済学II　Lecture 9　最短経路問題\n# 上から順に実行する。追加パッケージは不要。",
                        "# 問題1　車庫から駅までの最短経路", path_steps[1:6],
-                       "# 問題2　駅の近くで渋滞が起きたら？", path_steps[7:8],
-                       "# 問題3　行ったり来たりできる道を加えたら？", path_steps[9:13]),
+                       "# 問題2　行ったり来たりできる道を加えたら？", path_steps[7:11]),
                      collapse = "\n\n")
 cat('```{=html}\n<p><a href="data:text/plain;charset=utf-8,',
     utils::URLencode(enc2utf8(paste0(path_script, "\n")), reserved = TRUE, repeated = TRUE),
-    '" download="lecture9_shortest_path.R">演習用Rスクリプトを保存する（全3問の解答付き）</a></p>\n```\n\n', sep = "")
+    '" download="lecture9_shortest_path.R">演習用Rスクリプトを保存する（全2問の解答付き）</a></p>\n```\n\n', sep = "")
 ```
 
 #### ステップ1　道路を表にする
@@ -792,55 +800,13 @@ road_map9("road-normal9", road, normal)
 
 緑の道順は **S → B → C → G** で、$4+1+2=7$ 分である。図の「残り○分」は、その地点から先の最短時間だ。計算するときはGからSへさかのぼり、バスはSからGへ進んだ。Zurcherの問題を金曜日から解いて、実際には水曜日からバスを走らせたのと同じである。
 
-### 問題2　駅の近くで渋滞が起きたら？
+### 問題2　行ったり来たりできる道を加えたら？
 
-CからGまでの道が混んで、2分かかっていたところが9分かかるようになった。ほかの道路は変わらない。運転手は出発前に渋滞を知っている。
-
-**車庫を出るとき、最初にAとBのどちらに向かうべきだろうか。** 先ほど最短だった経路の時間を計算し直すだけで十分だろうか。まずは元の道路の表をコピーして、1か所だけ書き換えよう。
+問題1の地図に、AからBに1分で行ける道と、BからAに2分で行ける道を加えよう。
 
 ```{r}
 #| label: path-07
-# 問題2. 通常時の road はそのまま残しておく。
-traffic <- road
-traffic["C", "G"] <- 9
-```
-
-今作った `solve_layers()` と `follow_route()` を使って、道順と所要時間を求めてみよう。関数の中身は変えずに解ける。
-
-::: {.callout-note collapse="true"}
-## 解答　渋滞した道路から離れた交差点の判断も変わる
-
-```{r}
-#| label: path-08
-jam <- solve_layers(traffic)
-jam$path <- follow_route(jam$policy)
-jam$path
-jam$J
-```
-
-```{r}
-#| echo: false
-#| output: asis
-stopifnot(identical(jam$path,c("S","A","D","G")), all(jam$J == c(11,10,10,9,6,0)))
-road_map9("road-jam9", traffic, jam)
-```
-
-以前と同じS → B → C → Gを走れば $4+1+9=14$ 分かかる。ここで、駅の側から計算し直してみよう。
-
-- Aからは、C経由なら $7+9=16$ 分、D経由なら $4+6=10$ 分。今度はDに進む。
-- Bからは、C経由なら $1+9=10$ 分、D経由なら $5+6=11$ 分。Cに進む。
-- AからもBからも残り10分なら、車庫から1分で着くAに進む方がよい。
-
-新しい最短経路は **S → A → D → G** で、$1+4+6=11$ 分である。車庫から出る道路には何も起きていない。それでも、駅の近くの渋滞を見越して、車庫を出るときの選択が変わった。
-:::
-
-### 問題3　行ったり来たりできる道を加えたら？
-
-渋滞は解消し、CからGまでは元の2分に戻った。今度はAからBに1分で行ける道と、BからAに2分で行ける道を加えよう。
-
-```{r}
-#| label: path-09
-# 問題3. 問題1の道路に二方向の道を加える。
+# 問題2. 問題1の道路に二方向の道を加える。
 cross <- road
 cross["A", "B"] <- 1
 cross["B", "A"] <- 2
@@ -880,7 +846,9 @@ $$
 
 最後の $3+J(A)$ は、A → B → Aと一周してから駅に向かう場合の時間だ。これが最短だとすると $J(A)=3+J(A)$ となってしまう。一周するだけで3分かかるのだから、その分だけ遅くなる。
 
-残った9分と4分を比べれば $J(A)=4$。Bの式に戻すと $J(B)=\min\{3,2+4\}=3$。したがって車庫からは $J(S)=\min\{1+4,4+3\}=5$ 分で着く。**通ってよい道の本数を決めずに、最短時間が求まった。**
+残った9分と4分を比べれば $J(A)=4$。Bの式に戻すと $J(B)=\min\{3,2+4\}=3$。したがって車庫からは $J(S)=\min\{1+4,4+3\}=5$ 分で着く。
+
+**問題1のように駅からさかのぼって順番にメモを埋められなくても、AとBのBellman方程式を連立方程式として解けば、両地点から駅までの最短時間が分かる。**
 
 #### ステップ1　前の地図の答えから始める
 
@@ -893,7 +861,7 @@ $$
 求めるのは、**どの地点で計算し直しても同じ数字が返ってくる表**である。これを $F$ の**不動点（fixed point）**という。問題1のBellman方程式を、表全体について書くと $J=FJ$ である。
 
 ```{r}
-#| label: path-10
+#| label: path-08
 update_path <- function(road, old) {
   new <- old
   new["G"] <- 0
@@ -911,19 +879,12 @@ rbind(old, first, second)
 
 1回目に変わるのはAだけだ。Bから駅までは3分と書いてあるから、新しい道を使うとAからは $1+3=4$ 分で着く。Aの欄は9から4に変わった。
 
-**それなら、なぜ同じ行のSはまだ7分なのだろうか。** どの地点の計算でも、前の表 `old` を読んで、答えを別の表 `new` に書いたからだ。車庫でAの新しい時間を使えるのは、次の更新である。
-
-| 更新 | SからAに進む | SからBに進む | Sに書く時間 |
-|:---|:---|:---|:---|
-| 1回目 | $1+9=10$ | $4+3=7$ | 7分 |
-| 2回目 | $1+4=5$ | $4+3=7$ | 5分 |
-
 #### ステップ2　表が変わらなくなるまで繰り返す
 
 `rbind()` で表を1行ずつ記録し、`all(new == old)` で全地点の数字が一致したら繰り返しを終える。
 
 ```{r}
-#| label: path-11
+#| label: path-09
 solve_path <- function(road, start) {
   old <- start
   record <- rbind(old)
@@ -958,7 +919,7 @@ result$record
 各地点でどの道を選べば表の時間になるかを調べよう。問題1で使った `which.min()` の出番である。
 
 ```{r}
-#| label: path-12
+#| label: path-10
 J <- result$J
 policy <- setNames(rep(NA_character_, length(places)), places)
 for (i in setdiff(places, "G")) {
@@ -986,7 +947,7 @@ road_map9("road-solved9", cross, list(path=path,J=J))
 最初の表を変えると、同じプログラムにもう一つの読み方ができる。駅だけを0分、ほかの地点はすべて `Inf` にしてみよう。
 
 ```{r}
-#| label: path-13
+#| label: path-11
 J0 <- setNames(rep(Inf, length(places)), places)
 J0["G"] <- 0
 limited <- solve_path(cross, J0)
@@ -1034,7 +995,21 @@ $$
 
 ### 今日も明日も同じ価値関数を使う
 
-今朝、Zurcherの前に走行距離4のバスがある。維持すれば4、交換すれば9を払う。その結果、明朝の走行距離は維持すれば5、交換すれば1になる。**明朝の走行距離を5から1に変えるために、今日5を余計に払う価値はあるだろうか。**
+退職日がなくなったZurcherに、もう一度、走行距離が4のバスを持ってこよう。
+
+```{r}
+#| echo: false
+#| output: asis
+bus_tree("tomorrow9",
+         "今朝の走行距離は4。維持して4を払うと、明朝の走行距離は4＋1＝5。交換して9を払うと、新品で1だけ走るので明朝の走行距離は0＋1＝1。",
+         c("今朝", "明朝の走行距離", "明朝の走行距離"),
+         c("走行距離 4", "4 ＋ 1 ＝ 5", "0 ＋ 1 ＝ 1"),
+         c(4,9), show_payment = TRUE)
+```
+
+交換すると、今日の支払いは $9-4=5$ だけ増える。**明日から先に節約できる費用を、今朝の価値に直すと、この5を上回るだろうか。**
+
+図の下の2つの箱から、それぞれ何日先までの費用を考えればよいだろうか。
 
 | | 今朝の問題 | 明朝の問題 |
 |:---|:---|:---|
@@ -1411,7 +1386,7 @@ ggplot(data.frame(x = xm, p = p_replace), aes(x, p)) +
 
 ## 次回予告
 
-第10回では、買い物をすると明日の手元の在庫がどう変わるかを考える。今日まとめ買いをすると、明日は買わなくて済むかもしれない。今日の購入量が明日の在庫を変えるという関係を、エンジン交換と同じ方法で扱う。
+今回は維持費と交換費を先に決めて、Zurcherがいつエンジンを交換するかを計算した。では、手元にあるのが毎月の走行距離と交換の記録だけなら、そこから維持費と交換費を推定できるだろうか。[第10回](../lec10/lecture10.html)では、Rust（1987）がこの問題をどう解いたかを見ていく。
 
 ## 参考文献
 

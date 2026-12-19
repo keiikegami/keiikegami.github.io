@@ -1,5 +1,5 @@
 ---
-title: "Lecture 10：異質性と状態依存、買いだめ"
+title: "Lecture 10：Rust（1987）と動学的離散選択モデル"
 subtitle: "計量経済学II"
 author: "Kei Ikegami"
 lang: ja
@@ -24,10 +24,9 @@ execute:
 library(ggplot2)
 library(dplyr)
 library(tidyr)
-library(fixest)
 library(knitr)
 
-set.seed(202614)
+set.seed(202613)
 
 theme_lecture <- function() {
   fam <- if (Sys.info()[["sysname"]] == "Darwin") "Hiragino Sans" else ""
@@ -41,865 +40,807 @@ options(scipen = 8)
 ::: {.callout-important}
 ## この講義で押さえたいこと
 
-- 「同じブランドを買い続ける」という観測された持続性は、**状態依存**（ロイヤルティ・スイッチングコスト）と**固定的な個人異質性**（もともと好みが決まっている）のどちらからも生まれ得る。少数の記述統計だけでは、この2つを区別できない。
-- ナイーブなpooled logit（ラグ選択を説明変数に入れるだけ）は、異質性しかない世界でも**大きな偽の状態依存**を検出してしまう。Wooldridge型のcorrelated random effects（CRE）は、初期値と外生変数履歴に条件づけた**残差ランダム効果を尤度の中で積分する**。単にそれらを説明変数へ足すだけではない。
-- 一時的な値下げ・セールは、その場の売上を押し上げる。消費者が在庫を持てる財では、その一部は将来買う分を今買っているだけかもしれない。一時的なセールへの反応を恒久的な値下げへの反応と読むと、今回の例では長期の反応を過大評価する。
-- 短期価格弾力性と長期価格弾力性は別物であり、両者の乖離は買いだめを示唆しうる。ただし、学習・耐久性・調整費用などでも乖離し得るため、それ単独で買いだめを識別する指標ではない。
-- 状態依存の識別を間違えると、経営判断（顧客獲得への値引き投資、セールの頻度、ロイヤルティ施策の予算配分）を体系的に誤る。
+- バスの走行距離とエンジンの交換記録から、Zurcherが判断のもとにした維持費と交換費を推定する。
+- 第9回の動的計画法と第2回のlogitを組み合わせて、走行距離ごとの交換確率を求める。
+- Rust（1987）のNFXPとHotz and Miller（1993）のCCPを使って、シミュレーションで設定した費用をどの程度正確に推定できるか確かめる。
+- 交換費に補助が出ると、交換の頻度はどう変わるだろうか。将来の費用を考慮するかどうかで、予測がどう変わるかを調べる。
 :::
 
 ## 前回とのつながり・今回のゴール
 
-第9回では、今の行動が将来の状態を変えることを考慮して、意思決定をモデル化した。今回はその考え方を、消費者の購買履歴に使う。
+[第9回](../lec9/lecture9.html)では、維持費が走行距離 $x$ に等しく、交換費は9と決まっていた。毎日1ずつ走り、割引因子が0.95なら、退職日のないZurcherは走行距離が4に達した朝にエンジンを交換した。
 
-第6回では、同じブランドを繰り返し選ぶ人について、「この人はそのブランドが好きなのだろう」と考えた。好みは本人の中では固定されていて、履歴が増えるにつれて、分析者がその好みについて学んでいくモデルだった。
+今度は、手元にバスの整備記録があるとしよう。各月の走行距離と、エンジンを交換したかどうかが分かる。**どのくらいの維持費と交換費を想定すれば、記録に残っているZurcherの判断を説明できるだろうか。**
 
-しかし、使い慣れたことで乗り換えが面倒になったり、購入経験を通じて品質が分かったりするなら、過去の選択が現在の選択そのものを変える。この**状態依存（state dependence）**と、固定的な好みの違いは、どちらも反復購買を生む。区別したい理由は、第7回のクーポン配布を思い出すと分かりやすい。今一度買ってもらうことが、その後の購入も増やすなら、短期の利益だけでは施策の価値を測れない。一方、もともと好きな人が繰り返し買っているだけなら、高いリピート率をそのまま施策の長期効果とは読めない。
-
-前半では、この2つの仕組みを簡単なパネルlogitで比べる。ここでは状態依存と異質性の区別に集中し、消費者の将来価値の最大化までは入れない。後半で第9回のBellman方程式に戻り、在庫を持つ消費者の買いだめを考える。セールで増えた購入が、将来の購入の前倒しなのか、消費量の増加なのかを分けてみよう。
-
-今回を通じて考えたいのは、**履歴が好みについての情報になる場合と、履歴そのものが将来の行動を変える場合を、どう区別するか**である。
+費用の候補を一つ決めるたびに、第9回のように動的計画問題を解く。すると、その費用のもとで、走行距離ごとにどれくらいの確率でエンジンを交換するかを計算できる。この確率を使って、観測された選択を最もよく説明する費用の組み合わせを探そう。これがRust（1987）の推定方法の考え方である。
 
 ::: {.callout-note}
-## 記法について：状態依存パラメータには $\lambda$ を使う
+## 記法の確認
 
-第9回では、Euler定数（logsum公式に出てくる定数、約0.5772）を$\gamma$と書いた。今日はこれとは別に「過去の選択が今日の効用に与える効果」を表すパラメータが主役になるが、これに$\gamma$を使うと前回のEuler定数と記号がかぶってしまう。そこで本講義では、**状態依存の強さを表すパラメータには$\lambda$を使う**ことにする。割引因子$\beta$、効用パラメータ$\theta$という第9回の慣習はそのまま引き継ぐ。
+第9回と同じく、$\beta$ は割引因子を表す。今回は1期間を1か月とする。費用にマイナスをつけて効用を表し、効用のパラメータを $\theta$ と書く。
 :::
 
-## 1. 固定的な好みと状態依存を区別する
+## バスのエンジンをいつ交換するか
 
-### 1.1 何が起きているか、言葉で
+Rust (1987) が扱ったのは、米国マディソン市のバス公社で整備を担当していたHarold Zurcherのエンジン交換判断である。走行距離が長くなると、エンジンの維持費がかかる。一方、交換すれば維持費は下がるが、その時点で大きな交換費を払うことになる。
 
-消費者 $i$ が期 $t$ にブランドAを買うかどうかを考える。効用を次のように書いてみる。
+第9回で退職日がない場合を解いたとき、Zurcherは走行距離が同じならいつも同じ行動を選んだ。現実には、同じ距離でも交換する月と維持する月があるかもしれない。例えば、交換用のエンジンがすぐに手に入るかどうかは、Zurcherには分かっていても、走行距離と交換の記録だけを見ている我々には分からない。
 
-$$
-u_{iAt} = \text{（価格などの観測要因）} + \lambda\, y_{i,t-1} + \mu_i + \varepsilon_{iAt}.
-$$
-
-$y_{i,t-1}$は「前期にブランドAを買ったかどうか」というダミー変数、$\lambda$はその係数である。個人の好みや価格を固定しても、前回の選択によって今回の効用が変わるとき、状態依存があるという。ここでは過去の購入経験の効果を$\lambda$という一つの係数で表す。乗り換えの手間、使い慣れ、品質についての学習など、具体的な経路を分けるには、さらにモデルやデータが必要になる。
-
-一方、$\mu_i$は、個人ごとに固定された好みの違いである。第6回の個人係数と同じく、一人については複数期を通じて共通とする。ブランドAが好きな人は、過去に買ったことがなくても、現在それを選びやすい。
-
-この2つのメカニズムは、**どちらも「同じブランドを繰り返し買う」という観測結果を生む**。しかし、政策的な含意はまったく違う。
+こうした事情を行動ごとのショックとして取り入れよう。さらに、ひと月に走る距離も月によって違うとしよう。第9回の補足で扱ったこのモデルを使って、**維持と交換のどちらを選ぶか**という動学的離散選択を分析する。
 
 ::: {.callout-note}
-## ビジネスの現場で：CRMの「ロイヤル顧客」定義を疑う
+## 原論文のデータと、この講義のシミュレーション
 
-CRMチームが「購入回数トップ20%の顧客」を「ロイヤル顧客」と呼び、ロイヤルティプログラムのポイント還元率を上げる施策を検討しているとしよう。もしこの顧客の持続的購買が$\lambda$（状態依存）によるものなら、「もう1回買わせる→それがまた次の購買を誘発する」という追加的な継続経路がある。ただしポイント還元に価値があるかは、施策が実際に購買を増やすか、その将来マージンが費用を上回るかで決まる。逆に、持続性が主に$\mu_i$（もともとこのブランドが大好きな人たちだった）によるなら、高い反復購買率だけから還元の増分効果を推論することはできない。この2つを区別せずに「ロイヤル顧客」と一括りにするのは、CRM予算配分における典型的な誤りである。
+Rust の原標本はマディソン市バス公社の**162台、15,406 bus-month observations**である。ただし本講義で以降に出す交換費・維持費・状態数は、**説明用に設定したシミュレーション値**であって Rust の推定値ではない。ここでの狙いは、モデルの構造と推定の流れを手を動かして体感することにある。
 :::
 
-### 1.2 初期条件問題（Heckman 1981）
+## モデルの部品
 
-この識別問題をさらにややこしくするのが、**初期条件問題（initial conditions problem）**である。以下では、最初に観測する選択を $y_{i0}$、推定に使う後続期を $t=1,\dots,T$ と番号づける。$y_{i0}$ より前の履歴は分析者には見えないが、$y_{i0}$ 自体は観測される。しかも $y_{i0}$ は、観測開始前から存在する $\mu_i$ や過去の状態依存の結果なので、一般に $\mu_i$ と相関する。
+Rust のバス問題を、我々のシミュレーション用に最小構成で組む。部品を一つずつ並べる。
 
-言い換えると、**分析者が最初にデータを見た時点で、すでに消費者には「歴史」がある**。この歴史をどう扱うかを間違えると、$\lambda$と$\mu_i$の識別はさらに難しくなる。Heckman (1981) がこの問題を定式化した。後で扱うWooldridge (2005) の方法は、$y_{i0}$ と厳密外生変数の全履歴に条件づけた $\mu_i$ の分布をモデル化する、実装しやすいパラメトリック解の1つである。
+まず1期間の順序を固定する。添字の取り違えを防ぐため、Bellman方程式を書く前にこの5段階へ戻ろう。
 
-### 1.3 同じようなリピート率を生む2つのモデル
+| 順序 | 時点 $t$ で起きること | 記号 |
+|---:|---|---|
+| 1 | Zurcherが走行距離と今月のショックを観測 | $x_t,\varepsilon_t(0),\varepsilon_t(1)$ |
+| 2 | 維持か交換を選ぶ | $a_t\in\{0,1\}$ |
+| 3 | 選んだ行動の当期効用を得る | $u(x_t,a_t)+\varepsilon_t(a_t)$ |
+| 4 | 行動と距離増分により次期状態へ移る | $x_{t+1}\sim P(\cdot\mid x_t,a_t)$ |
+| 5 | $t+1$で同じ問題を繰り返す | $\beta V(x_{t+1})$ |
 
-言葉で説明してもピンと来ないと思うので、実際にコードで2つのまったく異なるDGPを作り、**観測される集計統計量がほとんど同じになる**ことを確認する。
+**状態 $x$（走行距離）**。エンジンの累積走行距離を、離散グリッド $x \in \{0, 1, \ldots, K-1\}$ で表す。$x=0$ は新品同様、$x$ が大きいほど走り込んだ状態だ。今日は $K = 20$ 状態でいく（現実には走行距離をビンに区切って離散化する）。
 
-- **DGP (a)**：状態依存あり（$\lambda = 1.1$）、個人異質性なし（$\sigma_\mu = 0$）。
-- **DGP (b)**：状態依存なし（$\lambda = 0$）、強い個人異質性あり（$\sigma_\mu = 1.4$）。
+**行動 $a$**。毎期、Zurcher は2択を迫られる：$a = 0$（**維持**＝そのまま使う）か $a = 1$（**交換**＝エンジンを載せ替える）か。
 
-二値選択（ブランドAを買う/買わない）の簡単なロジットパネルを考える。効用は
+**flow utility $u(x, a; \theta)$**（その期に得る「効用」＝コストの符号を反転したもの）。線形で十分だ：
 
 $$
-u_{it}^1-u_{it}^0 = c + \beta_p\, \text{price}_{it} + \lambda\, y_{i,t-1} + \mu_i + \eta_{it}, \qquad \mu_i \sim N(0, \sigma_\mu^2),
+u(x, 0) = -\theta_1\, x, \qquad u(x, 1) = -RC.
 $$
 
-選択肢1と0に独立なType I極値ショックを置くと、その**差** $\eta_{it}$ はロジスティック分布になり、二値logitが得られる（単一のType I極値ショックを置くのではない）。価格は各期iidに引かれるランダムな変動とし、$\mu_i$とも過去・将来のショックとも無相関にしておく（＝ここでは厳密外生）。価格内生性を脇に置き、状態依存と異質性に焦点を絞る。
+- 維持（$a=0$）すると、走行距離 $x$ に比例した維持費がかかる。$\theta_1 > 0$ は「1状態あたりの維持費の増分」。走り込んだバスほど維持が高くつく。
+- 交換（$a=1$）すると、載せ替え費用 $RC$（replacement cost）がかかる。これは走行距離によらず一定とする（新品エンジンの値段は今の距離と無関係）。
 
-シミュレーションでは、データを記録し始める前に十分長い「バーンイン期間」を回し、初期時点をおおよそ定常分布に近づけてから記録を開始する（実データでは分析者にこの贅沢はできない、という点は初期条件問題として1.2節で述べた通りだ）。
+**状態遷移**。行動によって、次期の走行距離が確率的に決まる。
 
-```{r}
-#| label: dgp-panel-function
-simulate_panel <- function(N, Tn, burn, lambda, sigma_mu,
-                            price_sd = 0.3, beta_price = -1.0, const = -0.2, seed = 1) {
-  set.seed(seed)
-  mu_i <- rnorm(N, 0, sigma_mu)
-  y_prev <- rep(0, N)
-  y_mat <- matrix(0, N, Tn)
-  price_mat <- matrix(0, N, Tn)
-  total_T <- burn + Tn
-  for (t in 1:total_T) {
-    price_t <- rnorm(N, 0, price_sd)
-    util <- const + beta_price * price_t + lambda * y_prev + mu_i
-    prob <- 1 / (1 + exp(-util))
-    y_t <- as.numeric(runif(N) < prob)
-    if (t > burn) {
-      y_mat[, t - burn] <- y_t
-      price_mat[, t - burn] <- price_t
-    }
-    y_prev <- y_t
-  }
-  list(y = y_mat, price = price_mat, mu = mu_i)
-}
+- 維持（$a=0$）：距離は進む。$x' = \min(x + j,\, K-1)$、$j \in \{0, 1, 2\}$ を確率 $(p_0, p_1, p_2)$ で引く（1ヶ月で0・1・2ビンぶん進む）。
+- 交換（$a=1$）：距離はリセットされる。$x' = \min(0 + j,\, K-1)$、$j$ は同じ分布。**新品エンジンなので $x=0$ から再スタートし、そこから距離が進む。**
 
-N <- 3000; Tn <- 20; BURN <- 30
+**T1EV ショック $\varepsilon_a$**。各行動 $a$ には、分析者に見えない効用ショック $\varepsilon_a$ が乗る。第2回と同じく、これを Type I 極値分布（Gumbel）と仮定する。これが今日の全ての「logit らしさ」の源になる。
 
-dgp_a <- simulate_panel(N, Tn, BURN, lambda = 1.1, sigma_mu = 0.0, const = -0.55, seed = 11)
-dgp_b <- simulate_panel(N, Tn, BURN, lambda = 0.0, sigma_mu = 1.4, const = -0.20, seed = 12)
-```
+**割引因子 $\beta$**。将来の効用を $\beta$ 倍に割り引く。ここでは $\beta = 0.95$ に固定する（後で「なぜ推定せず固定するのか」を議論する）。
+
+## Bellman方程式とlogsum
+
+さて、意思決定者はどう行動を選ぶのか。「今日のコストだけ」を見るのではなく、「今日のコスト＋将来のコストの割引期待値」を見る。これを表すのが**価値関数（value function）**だ。
+
+まず、状態 $x$ で行動 $a$ を選んだときの価値を、**choice-specific value function** $v(x, a)$ で書く：
+
+$$
+v(x, a) = u(x, a) + \beta \sum_{x'} P(x' \mid x, a)\, V(x').
+$$
+
+第1項 $u(x,a)$ は今日の flow utility、第2項は「行動 $a$ の結果として遷移する次期状態 $x'$ での価値 $V(x')$ の割引期待値」だ。$P(x' \mid x, a)$ は上で定めた状態遷移確率。
+
+では $V(x)$（状態 $x$ の価値、ショックを見る前の期待値）は何か。意思決定者は $\varepsilon_a$ を見てから、$v(x,a) + \varepsilon_a$ が最大になる $a$ を選ぶ。だから
+
+$$
+V(x) = \mathbb{E}_{\varepsilon}\left[\max_{a \in \{0,1\}} \big(v(x, a) + \varepsilon_a\big)\right].
+$$
+
+ここで、第2回で使った誤差分布が役立つ。$\varepsilon_a$ が Type I 極値分布なら、この「ショック込みの最大値の期待値（Emax）」は、**logsumの式**で書ける：
+
+$$
+V(x) = \log\left(\sum_{a} \exp(v(x, a))\right) + \gamma
+= \log\big(\exp(v(x,0)) + \exp(v(x,1))\big) + \gamma,
+$$
+
+$\gamma \approx 0.5772$ は Euler 定数（Euler-Mascheroni 定数）だ。第4回の合併分析で消費者余剰を測ったあの inclusive value（logsum）と、まったく同じ数式である。
+
+そして選択確率も、今回もまた **logit** になる：
+
+$$
+P(a = 1 \mid x) = \frac{\exp(v(x, 1))}{\exp(v(x, 0)) + \exp(v(x, 1))}.
+$$
+
+::: {.callout-important}
+## 将来価値を含めても、選択確率はlogitになる
+
+第2回で選択確率は $s_j = \exp(\delta_j) / \sum_k \exp(\delta_k)$ だった。$\delta_j$ は「財 $j$ の（今日の）平均効用」。
+
+動学では、この $\delta_j$ が座っていた場所に、**将来価値まで織り込んだ choice-specific value $v(x,a) = u(x,a) + \beta \mathbb{E}[V(x')]$** が座る。ただそれだけで、選択確率は今回もまた logit の形をとる。$V$ を求めるのに Emax = logsum を使い、その $V$ が $v$ に入り、その $v$ で選択確率が決まる——**T1EV の親和性は、静学から動学へそのまま持ち越せる**。この性質により、価値関数を計算できれば、第2回と同じように選択確率から尤度を作れる。
+:::
 
 ::: {.callout-note collapse="true"}
-## なぜ`const`が(a)と(b)で違うのか
+## 導出：Emax が logsum になる（第2回の再掲）
 
-DGP (a)と(b)は、$\lambda$と$\sigma_\mu$という「識別したい対象」が全く違う値を持つ。そのままでは全体の購買率も大きく違ってしまい、比較がフェアでなくなる。そこで定数項`const`を調整し、**全体の購買率がだいたい揃うように較正した**（DGP設計者の特権であり、実データでは当然できない）。これによって「同じくらいの購買率・同じくらいの持続性を生む、まったく違う2つのメカニズム」というフェアな比較ができる。
+$\varepsilon_0, \varepsilon_1$ が独立に Gumbel（位置0・尺度1）に従うとする。$W_a := v(x,a)$ と略記すると、Emax は
+
+$$
+\mathbb{E}\left[\max_a (W_a + \varepsilon_a)\right] = \log\left(\sum_a e^{W_a}\right) + \gamma.
+$$
+
+証明のスケッチ：$\max_a(W_a + \varepsilon_a)$ 自体が、位置 $\log\sum_a e^{W_a}$・尺度1の Gumbel 分布に従う（独立 Gumbel の最大値は再び Gumbel、という max-stability）。Gumbel 分布の平均は「位置 $+\ \gamma$」なので、期待値は $\log\sum_a e^{W_a} + \gamma$ となる。選択確率が logit になるのも同じ max-stability の帰結で、第2回の導出をそのまま状態 $x$ ごとに適用すればよい。
 :::
 
-観測される集計統計量を比べてみる。
+Bellman 方程式は $V$ について**不動点（固定点）方程式**になっている：$V$ が右辺（$v$ を通じて）に現れ、左辺にも現れる。この $V$ を数値的に解くのが、次の「価値関数反復」だ。
+
+## Rシミュ1：価値関数反復で DP を解く
+
+Bellman 方程式を解く最も基本的な方法が、**価値関数反復（value function iteration, VFI）**だ。$V$ の初期値（例えば全部0）から始めて、Bellman 作用素を繰り返し適用する。適当な $V$ を右辺に入れて左辺の新しい $V$ を計算し、それをまた右辺に入れる……を、$V$ が動かなくなる（収束する）まで繰り返す。
+
+まず状態遷移行列を作る。$P_0$（維持したときの遷移）と $P_1$（交換したときの遷移）は、いずれも $K \times K$ 行列で、行が現在状態 $x$、列が次期状態 $x'$ だ。
 
 ```{r}
-#| label: repeat-rate-function
-repeat_rate <- function(y) {
-  y_lag <- y[, -ncol(y)]
-  y_now <- y[, -1]
-  p11 <- mean(y_now[y_lag == 1])
-  p10 <- mean(y_now[y_lag == 0])
-  overall <- mean(y)
-  c(overall = overall, p11 = p11, p10 = p10, gap = p11 - p10)
-}
+# ---- モデルの基本設定 ----
+K     <- 20            # 走行距離の状態数（0..19）
+beta  <- 0.95          # 割引因子（固定）
+theta1_true <- 0.15    # 維持費の傾き（1状態あたり）
+RC_true     <- 8.0     # エンジン交換費
+p_trans <- c(0.30, 0.55, 0.15)   # 1期に +0/+1/+2 状態進む確率
+EULER   <- 0.5772156649015329    # Euler 定数（logsum の定数項）
 
-stats_a <- repeat_rate(dgp_a$y)
-stats_b <- repeat_rate(dgp_b$y)
+xs <- 0:(K - 1)        # 状態の値そのもの（走行距離）
 
-compare_tbl <- rbind(
-  `(a) 状態依存 (lambda=1.1, 異質性なし)` = stats_a,
-  `(b) 純粋な異質性 (lambda=0, sigma_mu=1.4)` = stats_b
-)
-kable(round(compare_tbl, 4),
-      col.names = c("全体購買率", "P(買う|前回買った)", "P(買う|前回買わず)", "持続性ギャップ"),
-      caption = "2つの異なるDGPが、選んだ記述統計ではよく似る")
-```
-
-全体購買率もP(買う|前回買った)-P(買う|前回買わず)の「持続性ギャップ」も、(a)と(b)でほぼ同じ水準になっているはずだ。$\lambda=1.1$の状態依存があるDGP (a)と、$\lambda=0$で$\mu_i$のばらつきしかないDGP (b)が、**ここで選んだ低次の記述統計だけでは区別しにくい**ことが分かる。ただし、これは厳密な意味での「観察的同値」ではない。観察的同値とは、異なる構造が観測データの**同じ同時分布全体**を生むことをいう。このシミュレーションが示すのは、購買率と1期リピート率だけでは識別に足りない、というより限定された事実である。
-
-```{r}
-#| fig-cap: "持続性ギャップ：状態依存と純粋な異質性で、ほぼ同じ大きさになる"
-df_gap <- data.frame(
-  dgp = c("(a) 本物の\n状態依存", "(b) 純粋な\n異質性"),
-  gap = c(stats_a["gap"], stats_b["gap"])
-)
-ggplot(df_gap, aes(dgp, gap, fill = dgp)) +
-  geom_col(width = 0.5, show.legend = FALSE) +
-  scale_fill_manual(values = c("#1f77b4", "#d62728")) +
-  labs(title = "P(買う|前回買った) - P(買う|前回買わず)",
-       x = NULL, y = "持続性ギャップ") +
-  ylim(0, NA)
-```
-
-::: {.callout-important}
-## リピート率だけでは仕組みを区別できない
-
-見た目がほぼ同じ2つのDGPを区別せずに「同じブランドを買い続ける人が多いから、このブランドにはロイヤルティ効果がある」と言ってしまうのは、データを見ただけでは正当化できない主張である。$\lambda$（状態依存）と$\mu_i$の分布（異質性）は、**素朴な記述統計だけからは分離できない**。ここから先、この2つを分離するための統計的な工夫が必要になる。
-:::
-
-### 1.4 naiveなpooled logitはどう間違えるか
-
-最も素朴な推定方法は、ラグ選択を説明変数に入れたpooled logit（個人を区別せず、全ての(i,t)ペアをプールして1本のロジットを推定する）である。
-
-$$
-\Pr(y_{it}=1 \mid \text{price}_{it}, y_{i,t-1}) = \Lambda(c + \beta_p\,\text{price}_{it} + \lambda\, y_{i,t-1}),
-$$
-
-$\Lambda(\cdot)$はロジスティック関数（記号がかぶって恐縮だが、こちらの$\Lambda$はロジスティック関数、パラメータの$\lambda$とは別物）。`fixest::feglm()`（family = binomial）でクラスタ標準誤差付きで推定する。
-
-```{r}
-#| label: naive-pooled-logit
-build_pooled_df <- function(sim) {
-  N <- nrow(sim$y); Tn <- ncol(sim$y)
-  data.frame(
-    id       = rep(1:N, times = Tn - 1),
-    y        = as.vector(sim$y[, -1]),
-    y_lag    = as.vector(sim$y[, -Tn]),
-    price    = as.vector(sim$price[, -1])
-  )
-}
-
-df_a <- build_pooled_df(dgp_a)
-df_b <- build_pooled_df(dgp_b)
-
-fit_naive_a <- feglm(y ~ price + y_lag, data = df_a, family = "binomial",
-                      cluster = ~id)
-fit_naive_b <- feglm(y ~ price + y_lag, data = df_b, family = "binomial",
-                      cluster = ~id)
-
-naive_lambda_tbl <- data.frame(
-  DGP = c("(a) 状態依存 (真のlambda=1.1)", "(b) 純粋な異質性 (真のlambda=0)"),
-  lambda_hat = c(coef(fit_naive_a)["y_lag"], coef(fit_naive_b)["y_lag"]),
-  se = c(se(fit_naive_a)["y_lag"], se(fit_naive_b)["y_lag"])
-)
-kable(naive_lambda_tbl, digits = 3, caption = "naive pooled logitのlambda_hat")
-```
-
-DGP (a)では$\hat\lambda$が真値1.1に近い値を回収できるはずだ（異質性がないので、pooled logitでも問題ない）。しかしDGP (b)では、**真の$\lambda$は0であるにもかかわらず、$\hat\lambda$は1に近い、大きくプラスの値になる**。これが**見せかけの状態依存（spurious state dependence）**である。
-
-なぜこんなことが起きるのか。直感はこうだ。$\mu_i$が大きい人（もともとブランドAが好きな人）は、前期も今期も買う確率が高い。分析者は$\mu_i$を観測できないので、「前期買った」という情報を、実は「もともとこのブランドが好きな人だ」というシグナルとして拾ってしまう。$y_{i,t-1}=1$という変数が、本来の役割（状態依存の効果）以上に、$\mu_i$の代理変数としての役割を果たしてしまうのだ。
-
-::: {.callout-warning}
-## この分析、どこがまずい？
-
-「ラグ付き選択の係数がプラスで有意だから、state dependenceがある」という報告は、実務のレポートでよく見る形だが、これだけでは異質性の可能性を排除できていない。$\hat\lambda$が有意にプラスであることは、$\lambda>0$を識別する**十分な証拠ではない**。$\lambda=0$でも$\hat\lambda$は簡単に有意にプラスになる、というのが今回のシミュレーションの教訓だ。
-:::
-
-### 購入を観測することと、購入を増やすこと
-
-ここで、第6回の個人の好みの推定と第7回の施策判断をつなげてみよう。状態依存がない世界でも、「前回買った人」はブランドを好む人が多いので、次回の購入確率が高い。購入を観測すると、分析者の持つ$\mu_i$の条件付き分布が変わるからである。
-
-それに対して、同じ人に一度だけ商品を使ってもらう反実仮想では、好みの分布は同じにして、過去の選択という状態だけを変える。今のモデルで、価格を0に固定したときの次期購入確率の差は
-
-$$
-\int \left\{\Lambda(c+\lambda+\mu)-\Lambda(c+\mu)\right\} f(\mu)\,d\mu
-$$
-
-である。$\lambda=0$なら、この差は0になる。購入履歴から得られる予測上の情報が多くても、それだけで購入経験の介入効果が大きいとは限らない。
-
-以下では、同じ母集団について、初期の購入状態を全員1にした場合と全員0にした場合を比べる。価格はその後も0、初期状態以外の条件は共通とする。これは状態だけを変える説明用の反実仮想であり、クーポンの値引き費用や認知・品質学習などの追加経路は含めない。
-
-```{r}
-#| label: state-intervention
-#| fig-cap: "同じ好みの分布で初期の購入状態だけを変える。異質性だけのモデルでは、以後の購入確率は変わらない。"
-mu_grid <- qnorm((seq_len(4000) - 0.5) / 4000)
-state_effect <- function(lambda, sigma_mu, const, label) {
-  p0 <- plogis(const + sigma_mu * mu_grid)
-  p1 <- plogis(const + lambda + sigma_mu * mu_grid)
-  data.frame(period = 1:8,
-    effect = vapply(1:8, function(h) mean((p1 - p0)^h), numeric(1)),
-    model = label)
-}
-state_cf <- rbind(
-  state_effect(1.1, 0, -0.55, "状態依存あり"),
-  state_effect(0, 1.4, -0.20, "固定的な異質性のみ")
-)
-ggplot(state_cf, aes(period, effect, color = model)) +
-  geom_line(linewidth = 0.9) + geom_point(size = 2) +
-  scale_y_continuous(labels = scales::percent) +
-  scale_x_continuous(breaks = 1:8) +
-  labs(x = "初期状態を変えた後の期", y = "購入確率の差", color = NULL) +
-  theme(legend.position = "top")
-```
-
-状態依存があるモデルでは、初期の購入経験が次期の購入確率を変え、その違いがさらに次の期へ伝わる。図ではその差が徐々に小さくなる。第7回で考えた長期の顧客価値に施策を結びつけるには、このように、何が継続的な効果を生むかまで定める必要がある。
-
-### 1.5 対策(i)：固定効果ロジットのどの推定量かを区別する
-
-$\mu_i$を個人ダミーとして同時に最尤推定する **unconditional FE logit** は、$T$が固定された短パネルでincidental parameters biasを持つ。バイアスの符号や大きさはDGP依存であり、「必ず逆方向」とは限らない。静学二値logitには個人別の総成功回数に条件づけて固定効果を消す **conditional FE logit** があるが、ラグ従属変数を含む動学モデルでは初期値と履歴が絡み、静学版の条件付き尤度をそのまま流用できない。
-
-線形モデルとの比較にも注意しよう。静学線形モデルならwithin変換で加法的固定効果を除ける。しかし、ラグ従属変数を含む動学線形パネルではwithin推定量にも **Nickell bias** がある。したがって「線形FEなら短い$T$でも常に安全、非線形FEだけ危険」という区分ではない。
-
-| モデル・推定法 | 短い $T$ での論点 |
-|---|---|
-| 静学線形FE | 加法的固定効果をwithin変換で除去できる |
-| 動学線形FE | ラグ従属変数と変換後誤差が相関し、Nickell bias |
-| 静学二値conditional logit | 固定効果を条件づけで除けるが、時間不変変数は識別できない |
-| 動学logitの個人ダミーMLE | incidental parametersと初期条件の双方が問題 |
-
-### 1.6 対策(ii)：Wooldridge型correlated random effects
-
-Wooldridge (2005) の発想は、最初の観測 $y_{i0}$ と厳密外生変数の履歴 $\mathbf p_i$ に条件づけた未観測効果の分布を指定することだ。ここでは簡単化して
-
-$$
-\mu_i = a_0+a_1y_{i0}+a_2\overline{p}_i+r_i,
-\qquad r_i\mid y_{i0},\mathbf p_i\sim N(0,\sigma_r^2)
-$$
-
-と置く。後続期の条件付き選択確率は
-
-$$
-\Pr(y_{it}=1\mid r_i,\cdot)=
-\Lambda(c+\beta_p p_{it}+\lambda y_{i,t-1}+a_1y_{i0}+a_2\overline p_i+r_i).
-$$
-
-重要なのは $r_i$ が残ることだ。個人 $i$ の尤度は、各期の確率を先に掛け合わせ、その後で $r_i$ を積分する：
-
-$$
-L_i(\theta)=\int\prod_{t=1}^T
-P_{it}(r)^{y_{it}}\{1-P_{it}(r)\}^{1-y_{it}}
-\phi(r;0,\sigma_r^2)\,dr.
-$$
-
-「$y_{i0}$ と $\overline p_i$ をpooled logitに足すだけ」では、この積分がなく、残差異質性をゼロと仮定してしまう。以下ではGauss--Hermite求積で積分する。
-
-```{r}
-#| label: wooldridge-cre
-normal_gh <- function(n = 12) {
-  # 標準正規分布に対するGauss--Hermiteの節点と重み（追加package不要）
-  J <- matrix(0, n, n)
-  off <- sqrt((1:(n - 1)) / 2)
-  J[cbind(1:(n - 1), 2:n)] <- off
-  J[cbind(2:n, 1:(n - 1))] <- off
-  eg <- eigen(J, symmetric = TRUE)
-  ord <- order(eg$values)
-  list(z = sqrt(2) * eg$values[ord],
-       w = eg$vectors[1, ord]^2)
-}
-
-build_cre_panel <- function(sim) {
-  Tn <- ncol(sim$y)
-  list(
-    y = sim$y[, -1, drop = FALSE],
-    lag = sim$y[, -Tn, drop = FALSE],
-    price = sim$price[, -1, drop = FALSE],
-    y0 = sim$y[, 1],
-    pbar = rowMeans(sim$price[, -1, drop = FALSE])
-  )
-}
-
-cre_loglik <- function(theta, d, gh) {
-  c0 <- theta[1]; bp <- theta[2]; lam <- theta[3]
-  a1 <- theta[4]; a2 <- theta[5]; sigma_r <- exp(theta[6])
-  base <- c0 + bp * d$price + lam * d$lag + a1 * d$y0 + a2 * d$pbar
-  log_terms <- matrix(NA_real_, nrow(d$y), length(gh$z))
-  for (q in seq_along(gh$z)) {
-    eta <- base + sigma_r * gh$z[q]
-    ll_it <- ifelse(d$y == 1,
-                    plogis(eta, log.p = TRUE),
-                    plogis(eta, lower.tail = FALSE, log.p = TRUE))
-    log_terms[, q] <- rowSums(ll_it) + log(gh$w[q])
+# 状態遷移行列を作る
+# P0: 維持したとき（x から距離が進む）, P1: 交換したとき（0 にリセットして進む）
+build_transition <- function(K, p) {
+  nj <- length(p)
+  P0 <- matrix(0, K, K)
+  P1 <- matrix(0, K, K)
+  for (x in 1:K) {          # R は 1-index。状態値は (x-1)
+    xv <- x - 1
+    for (j in 1:nj) {
+      jj <- j - 1
+      P0[x, min(xv + jj, K - 1) + 1] <- P0[x, min(xv + jj, K - 1) + 1] + p[j]
+      P1[x, min(0  + jj, K - 1) + 1] <- P1[x, min(0  + jj, K - 1) + 1] + p[j]
+    }
   }
-  m <- apply(log_terms, 1, max)
-  sum(m + log(rowSums(exp(log_terms - m))))
+  list(P0 = P0, P1 = P1)
 }
+tr <- build_transition(K, p_trans)
+P0 <- tr$P0; P1 <- tr$P1
 
-d_cre_b <- build_cre_panel(dgp_b)
-gh <- normal_gh(12)
-
-# 説明変数を足すだけのpooled logitは、最適化の初期値としてのみ使う
-df_controls_b <- transform(build_pooled_df(dgp_b),
-  y0 = rep(dgp_b$y[, 1], times = Tn - 1),
-  price_bar = rep(rowMeans(dgp_b$price[, -1]), times = Tn - 1))
-fit_controls_b <- glm(y ~ price + y_lag + y0 + price_bar,
-                      family = binomial(), data = df_controls_b)
-start <- c(coef(fit_controls_b), log(0.8))
-
-fit_cre_b <- optim(
-  par = start,
-  fn = function(th) -cre_loglik(th, d_cre_b, gh),
-  method = "BFGS",
-  control = list(maxit = 300, reltol = 1e-8)
-)
-stopifnot(fit_cre_b$convergence == 0)
-
-lambda_cre_b <- fit_cre_b$par[3]
-sigma_cre_b <- exp(fit_cre_b$par[6])
-cre_tbl <- data.frame(
-  method = c("naive pooled logit", "説明変数を足すだけ", "CRE（残差REを積分）", "真値"),
-  lambda_hat = c(coef(fit_naive_b)["y_lag"],
-                 coef(fit_controls_b)["y_lag"], lambda_cre_b, 0)
-)
-kable(cre_tbl, digits = 3,
-      caption = "DGP(b)：残差ランダム効果を積分して初めてCREになる")
+# 各行が確率分布になっているか確認
+cat("P0 の行和の範囲:", round(range(rowSums(P0)), 8), "\n")
+cat("P1 の行和の範囲:", round(range(rowSums(P1)), 8), "\n")
+cat("P1 は全行が同じ（交換=リセットなので現在状態によらない）:",
+    all(abs(sweep(P1, 2, P1[1, ], "-")) < 1e-12), "\n")
 ```
 
-::: {.callout-important}
-## 同じ個人の選択は、共通の未観測効果を持つ
+$P_1$ の全ての行が同じであることに注目してほしい。**交換すると、今どの状態にいようが $x=0$ にリセットされてから距離が進む**ので、次期状態の分布は現在状態 $x$ によらない。この性質が、後でCCPを使った推定式を簡単にする（renewal action と呼ぶ）。
 
-$y_{i0}$ と $\overline p_i$ は、未観測効果の**条件付き平均**を表す。そこからの残差 $r_i$ を積分することで、同じ人の複数期の選択が共通の未観測効果を持つことを尤度に反映できる。CREの整合性は、動学の次数、価格の厳密外生性、$\mu_i\mid y_{i0},\mathbf p_i$ の分布指定などに依存する。正規・線形という補助分布を誤指定すればバイアスは残り得るので、求積点数や分布仮定への感度確認も必要である。
-:::
+価値関数反復の本体だ。flow utility を作り、logsum で $V$ を更新する。数値安定化のため、logsum は「最大値を引いてから exp」する（第2回の overflow 対策と同じ）。
 
 ```{r}
-#| fig-cap: "DGP(b)（真のlambda=0）：説明変数追加と、残差REを積分するCREの違い"
-ggplot(cre_tbl, aes(method, lambda_hat, fill = method)) +
-  geom_col(width = 0.58, show.legend = FALSE) +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
-  labs(title = "同じ初期値・平均価格を使っても、尤度が違う",
-       subtitle = paste0("CREで推定した残差標準偏差 = ", round(sigma_cre_b, 2)),
-       x = NULL, y = "lambda_hat") +
-  theme(axis.text.x = element_text(angle = 15, hjust = 1))
-```
-
-### 1.7 推定法を選ぶときのチェック順
-
-1. ラグ係数を状態依存と呼ぶ前に、時間不変異質性を疑う。
-2. $y_{i0}$ が「最初に観測された値」なのか、「観測前で見えない値」なのかを記法上も区別する。
-3. CREなら、条件付き平均だけでなく残差ランダム効果を個人尤度で積分する。
-4. 固定効果法なら、unconditional MLE・静学conditional logit・動学パネル向け推定法を区別する。
-5. 補助分布、求積点数、初期条件、外生性への感度を報告する。
-
-::: {.callout-tip}
-## 実証研究コーナー：Guadagni and Little (1983) — ロイヤルティ変数の起点
-
-**問い**：スーパーマーケットの実際のスキャナーデータ（POSデータの原型）から、ブランド選択モデルをどう推定するか。そこに「ロイヤルティ」をどう組み込むか。
-
-**データ**：コーヒーカテゴリの家庭用スキャンパネルデータ。価格・特売（feature）・陳列（display）といった観測可能な変数に加え、購買履歴の情報を持つ。
-
-**識別戦略・モデル**：第2回で紹介した通り、彼らはロジットモデルに、過去の購買履歴の加重平均のような**「ロイヤルティ変数」**を説明変数として組み込んだ。これは、今日の$y_{i,t-1}$（ラグ選択ダミー）よりも滑らかな形（指数平滑化）だが、発想は同じで、「過去の購買が今日の効用に直接入る」という状態依存の一種である。
-
-**主要な発見**：ロイヤルティ変数を入れることで、ブランド選択モデルの当てはまりが大きく改善した。この結果は、消費者の購買履歴が将来の選択に強い予測力を持つことを実証的に示し、以後数十年にわたる顧客パネル分析・state dependence研究の出発点になった。
-
-**なぜこの回と繋がるか**：ロイヤルティ変数の説明力は、状態依存（$\lambda$）から来ているのか、それとも個人異質性の代理として効いているのか。それを区別するには、今日のCREのように残差異質性を明示したモデルが必要になる。この問いに正面から取り組んだのが、次に紹介するDubé, Hitsch and Rossi (2010) である。
-:::
-
-::: {.callout-tip}
-## 実証研究コーナー：Dubé, Hitsch and Rossi (2010) — 異質性を柔軟にしても残る状態依存
-
-同じブランドを買い続ける理由を、固定的な好みだけで説明できるかを調べた研究である。対象はマーガリンと冷蔵オレンジジュースの購買パネルで、世帯ごとの選択、価格、販促を観測している。著者たちは、選好の分布を正規分布の混合で柔軟にし、誤差の系列相関も検討した。異質性の分布を1成分から5成分の混合へ柔軟にしても、購買経験に伴う状態依存が残るという結果を得ている。
-
-さらに、慣性の理由としてロイヤルティ、探索、学習を比較し、このデータはロイヤルティによる説明と整合的だと報告している。これは単に「異質性を入れるとラグ係数が小さくなる」という研究ではない。異質性や他の仕組みを許したうえで、どの経路が残るかを調べている。仕組みが違えば、企業が今の価格を変えて将来需要を動かせるかどうかも変わる。そのため、今回の識別問題が次回の動学的な価格設定に直接つながる。[原論文](https://onlinelibrary.wiley.com/doi/10.1111/j.1756-2171.2010.00106.x)
-
-:::
-
-## 2. 状態変数のカタログ：学習・参照価格・スイッチングコスト・在庫
-
-ここまでは「前回買ったかどうか」というシンプルな状態を扱ってきたが、第9回の道具箱の言葉で言えば、これは「状態変数を何に取るか」という選択の1つに過ぎない。実際の消費者行動モデルでは、いろいろな変数が「状態」として使われる。
-
-| 状態変数の種類 | 何を捉えるか | 代表的な研究 |
-|---|---|---|
-| 前回の選択（本日の主役） | ロイヤルティ・スイッチングコスト・単純な慣性 | Dubé, Hitsch and Rossi (2010) |
-| ブランド品質についての信念（ベイズ事後分布） | 「使ってみないと品質が分からない」ときの学習 | Erdem and Keane (1996) |
-| 参照価格（過去に見た価格の記憶） | 「これくらいが妥当」という基準からのズレへの反応 | 行動経済学的な価格反応モデル |
-| 在庫水準（今日の後半の主役） | 買いだめ・在庫を持てる財の購買タイミング | Erdem, Imai and Keane (2003)、Hendel and Nevo (2006) |
-| 累積使用経験・スイッチングコスト | 乗り換えの手間・学習コストそのもの | 携帯電話・保険・銀行口座の乗り換え研究 |
-
-**Erdem and Keane (1996)** は、消費者が新しいブランドの品質を完全には知らず、使ってみて得た経験（シグナル）からベイズ更新で品質についての信念を更新していく、というモデルを提示した。この場合の「状態」は、消費者の頭の中にある**品質の事後分布（平均と分散）**そのものだ。プロモーションで一度試させることには、「その場の値引き効果」だけでなく、「品質についての情報を得させる効果」という別のルートがある、という洞察がここから生まれる。第9回でZurcherの「走行距離」という物理的な状態を扱ったのに対し、ここでの状態は消費者の頭の中の信念という、より抽象的な対象になる。それでもBellman方程式・価値関数という道具立ては変わらない。
-
-ここでのベイズ更新は、第6回の推定とは主体が違う。第6回では、分析者が顧客の好みについて学んでいた。学習モデルでは、消費者自身が商品の品質について学ぶ。そのため、購入して経験を得ることが本人の信念を変え、次の選択にも影響する。同じ「事後分布」という言葉でも、誰が何について知ろうとしているのかを区別しておこう。
-
-参照価格モデルは、「消費者は絶対的な価格水準よりも、自分が過去に見た価格からの乖離（値上げされた、値下げされた）に反応する」という考え方だ。過去の価格の（指数平滑化などによる）記憶が状態変数になる。
-
-::: {.callout-note}
-## ビジネスの現場で：サブスクリプションの「乗り換え障壁」をどう測るか
-
-携帯キャリアやサブスクリプションサービスの「解約率が低い」という現象を見て、「うちのサービスはロイヤルティが高い」と結論づけるのは早計だ。乗り換え時の面倒さ（電話番号ポータビリティの手続き、新しいアプリへの学習コスト、メールアドレス変更の連絡）という**本物のスイッチングコスト**による部分と、単に「もともと乗り換えに興味のない層が多かった」という異質性による部分を分けて考える必要がある。前者は顧客の乗り換え反応を弱めるメカニズムだが、それだけで追加的な囲い込み施策の採算や望ましさは決まらない。後者も持続的な安定を生み得るが、観測された解約率だけから競合参入への反応はわからない。第9回で扱った「解約金のあるサブスク解約」の話——契約残期間という状態を見て駆け込み解約するかどうかを決める、という動学の問題——とも直結する論点だ。
-:::
-
-## 3. 在庫を持つ消費者とセール
-
-ここから後半。ロイヤルティの話から一転して、消費者が**在庫を持てる財**（洗剤、缶詰、トイレットペーパーのような日用消耗品）を買うときの動学に焦点を移す。
-
-### 3.1 在庫モデルの直感
-
-消費者には毎期、最大1単位を消費する機会が来ると仮定し、在庫の上限（パントリーの大きさ）があるとする。価格が通常価格の場合、消費者は「必要な分だけ、その都度買う」のが最適になりやすい。しかし**セール（一時的な値下げ）**が来ると、消費者は「今のうちに多めに買っておこう」というインセンティブを持つ。これが**買いだめ（stockpiling）**である。
-
-この意思決定は、まさに第9回の枠組みそのものだ。状態 $x$ = 在庫水準、行動 $a$ = 今期の購入量、価値関数 $V(x)$ を、購入コスト・保有コスト・消費からの効用のトレードオフを織り込んだBellman方程式で解く。第9回のZurcherにとって走行距離$x$が増えるほど維持費がかさんだのと対称的に、今日の消費者にとっては在庫$x$が減るほど欠品リスクが高まる。今日のモデルは第9回のRustモデル（エンジン交換の2択）よりもシンプルな部分がある——ここでは価格と消費機会を確率的にし、行動固有の効用ショックは置かないので、価値関数の計算はより素直な最大化になる。
-
-### 3.2 在庫モデルを解いて購買データを作る
-
-状態は在庫水準 $x \in \{0, 1, \dots, X_{\max}\}$。毎期、消費者は価格 $p_t$（通常価格 $p_R$ または確率 $\pi_{\text{sale}}$ でセール価格 $p_S < p_R$）を観測し、購入量 $a \in \{0,\dots,A_{\max}\}$ を選ぶ。購入後、確率的な「消費機会」（在庫があれば1単位消費、確率$q(x+a)$）が発生する。フロー効用は
-
-$$
-\text{flow}(x, a, p) = u_c \cdot \mathbb{1}[\text{消費}] - p \cdot a - c_h \cdot x_{\text{end}} - c_{\text{out}} \cdot \mathbb{1}[\text{消費機会あり} \land \text{在庫ゼロ}],
-$$
-
-$u_c$は消費から得る効用、$c_h$は保有コスト（保管・鮮度劣化）、$c_{\text{out}}$は欠品時の機会損失。価値関数は
-
-$$
-V(x) = \mathbb{E}_p\Big[\max_{a}\ \mathbb{E}_{\text{消費}}\big[\text{flow}(x,a,p) + \beta\, V(x_{\text{end}})\big]\Big].
-$$
-
-これを第9回と同じ**価値関数反復（value function iteration）**で解く。
-
-まず1期だけを枝分かれで読むと、コードの添字を追いやすい。
-
-| 順番 | 既知になるもの | 計算するもの |
-|---|---|---|
-| 1 | 期首在庫 $x$ と今期価格 $p$ | 購入量 $a$ を選ぶ |
-| 2 | 購入後在庫 $x+a$ | 消費機会が確率 $q(x+a)$ で到来 |
-| 3a | 消費機会あり | 在庫があれば1単位消費、なければ欠品損失 $c_{out}$ |
-| 3b | 消費機会なし | 消費便益も欠品損失もなく、在庫を翌期へ持ち越す |
-| 4 | 期末在庫 $x_{end}$ | フロー効用 $+\beta V(x_{end})$ |
-
-この表から、欠品ペナルティが「消費機会なし」の枝に入ってはいけないことも分かる。
-
-```{r}
-#| label: inventory-dp-solve
-Xmax <- 5; Amax <- 3
-beta_dp <- 0.96
-u_consume <- 3.0
-c_hold <- 0.12
-stockout_cost <- 2.0
-p_regular <- 1.00
-p_sale <- 0.75          # セールは25%引き
-sale_prob <- 1/8         # セールが来る確率（毎期iid）
-q_base <- 0.6; q_slope <- 0.03   # 消費機会の確率（在庫が多いほど「使う機会」がわずかに増える）
-
-q_of_x <- function(x) pmin(q_base + q_slope * x, 0.95)
-
-states <- 0:Xmax
-actions <- 0:Amax
-
-expected_flow_continuation <- function(x, a, p, V) {
-  post <- x + a
-  q <- q_of_x(post)
-  # 消費機会がある場合(確率q)とない場合(確率1-q)を積分
-  val_consume <- {
-    consumption <- as.numeric(post >= 1)
-    end_inv <- post - consumption
-    cost <- p * a + c_hold * end_inv
-    # 欠品損失は「消費機会が来たのに在庫がない」この枝でだけ発生する
-    benefit <- if (post >= 1) u_consume else -stockout_cost
-    benefit - cost + beta_dp * V[end_inv + 1]
-  }
-  val_noconsume <- {
-    end_inv <- post
-    cost <- p * a + c_hold * end_inv
-    -cost + beta_dp * V[end_inv + 1]
-  }
-  q * val_consume + (1 - q) * val_noconsume
+# flow utility: u(x,0) = -theta1*x, u(x,1) = -RC
+flow_utils <- function(theta1, RC) {
+  list(u0 = -theta1 * xs, u1 = rep(-RC, K))
 }
 
-solve_inventory_dp <- function(sale_prob_arg = sale_prob, tol = 1e-10, maxit = 3000) {
-  V <- rep(0, Xmax + 1)
-  prices <- c(p_regular, p_sale)
-  probs_price <- c(1 - sale_prob_arg, sale_prob_arg)
-  policy <- matrix(0L, 2, Xmax + 1)
+# 価値関数反復：Bellman 作用素を収束まで繰り返す
+# bta は割引因子。既定では大域の beta（=0.95）を使うが、myopic 比較のために引数化しておく。
+solve_vfi <- function(theta1, RC, tol = 1e-10, maxit = 2000, trace = FALSE, bta = beta) {
+  uu <- flow_utils(theta1, RC)
+  V  <- rep(0, K)
+  errs <- numeric(0)
   for (it in 1:maxit) {
-    pol_new <- matrix(0L, 2, Xmax + 1)
-    for (pi_idx in 1:2) {
-      p <- prices[pi_idx]
-      for (xi in seq_along(states)) {
-        x <- states[xi]
-        best_val <- -Inf; best_a <- 0
-        for (a in actions) {
-          if (x + a > Xmax) next
-          val <- expected_flow_continuation(x, a, p, V)
-          if (val > best_val) { best_val <- val; best_a <- a }
-        }
-        pol_new[pi_idx, xi] <- best_a
-      }
-    }
-    V_new <- numeric(Xmax + 1)
-    for (xi in seq_along(states)) {
-      x <- states[xi]
-      v_x <- 0
-      for (pi_idx in 1:2) {
-        a <- pol_new[pi_idx, xi]
-        v_x <- v_x + probs_price[pi_idx] * expected_flow_continuation(x, a, prices[pi_idx], V)
-      }
-      V_new[xi] <- v_x
-    }
-    err <- max(abs(V_new - V))
-    V <- V_new; policy <- pol_new
+    v0 <- uu$u0 + bta * as.vector(P0 %*% V)   # choice-specific value（維持）
+    v1 <- uu$u1 + bta * as.vector(P1 %*% V)   # choice-specific value（交換）
+    m  <- pmax(v0, v1)                         # 数値安定化：各状態で最大値を引く
+    Vnew <- m + log(exp(v0 - m) + exp(v1 - m)) + EULER   # logsum + Euler 定数
+    err  <- max(abs(Vnew - V))
+    errs <- c(errs, err)
+    V <- Vnew
     if (err < tol) break
   }
-  list(V = V, policy = policy, iters = it)
+  v0 <- uu$u0 + bta * as.vector(P0 %*% V)
+  v1 <- uu$u1 + bta * as.vector(P1 %*% V)
+  list(V = V, v0 = v0, v1 = v1, errs = errs, niter = length(errs))
 }
 
-dp_sol <- solve_inventory_dp()
-cat("収束反復回数:", dp_sol$iters, "\n")
-cat("V(x), x=0..", Xmax, ":\n", sep = "")
-print(round(dp_sol$V, 3))
-cat("\n通常価格での最適購入量 a*(x):\n")
-print(dp_sol$policy[1, ])
-cat("セール価格での最適購入量 a*(x):\n")
-print(dp_sol$policy[2, ])
+# 交換確率（logit）
+ccp_replace <- function(v0, v1) {
+  m <- pmax(v0, v1)
+  exp(v1 - m) / (exp(v0 - m) + exp(v1 - m))
+}
+
+sol <- solve_vfi(theta1_true, RC_true, tol = 1e-10, trace = TRUE)
+cat("価値関数反復が収束するまでの反復数:", sol$niter, "\n")
+cat("最終更新幅:", sol$errs[sol$niter], "\n")
 ```
 
-在庫がゼロのとき、通常価格では「1単位だけ買う」（Just-in-time）だが、セール価格では「2単位買う」という、まさに買いだめの政策関数が出てくるはずだ。在庫を多く持っている状態では、セールでもこれ以上は買わない（保有コストと欠品リスクのトレードオフから、際限なく買いだめするのは最適ではない）。
+収束の様子を、反復ごとの更新幅の対数でプロットする。ここで**第4回の縮小写像との関係**を指摘したい。BLP の縮小写像（contraction mapping）で $\delta$ を解いたとき、誤差が対数目盛でほぼ直線に落ちる「幾何収束」を見た。今回も、縮小写像の性質を使って収束を説明できる。Bellman 作用素は係数 $\beta$ の縮小写像であり、だから初期値によらず一意の $V$ に幾何的に収束する。更新幅の比は $\beta = 0.95$ に近づくはずだ。
 
 ```{r}
-#| fig-cap: "在庫水準ごとの最適購入量：通常価格ではjust-in-time、セール価格では在庫が少ないほど買いだめする"
-df_policy <- data.frame(
-  inventory = rep(states, 2),
-  purchase  = c(dp_sol$policy[1, ], dp_sol$policy[2, ]),
-  price_type = rep(c("通常価格", "セール価格"), each = length(states))
+#| fig-cap: "価値関数反復の収束。誤差が対数目盛でほぼ直線に落ちる = 幾何収束（縮小係数 = beta）。"
+df_conv <- data.frame(iter = seq_along(sol$errs), err = sol$errs)
+ggplot(df_conv, aes(iter, err)) +
+  geom_line(color = "#1f77b4", linewidth = 0.8) +
+  scale_y_log10() +
+  labs(title = "価値関数反復の収束（BLP 縮小写像と同じ幾何収束）",
+       x = "反復回数", y = "更新幅の最大値（対数目盛）")
+
+# 更新幅の比が beta に近づくことを確認
+ratios <- sol$errs[6:15] / sol$errs[5:14]
+cat("更新幅の比（beta=0.95 に近づくはず）:", round(ratios, 3), "\n")
+```
+
+解けた価値関数 $V(x)$ と、そこから出る交換確率 $P(\text{交換} \mid x)$ を見る。走行距離が伸びるほど交換確率が上がる**S字カーブ**が出るはずだ。「もう十分走った、そろそろ載せ替えよう」という直感が、DP の解として現れる。
+
+```{r}
+#| fig-cap: "解けた価値関数 V(x) と交換確率 P(交換|x)。距離が伸びるほど交換確率が上がる S 字。"
+library(patchwork)
+Pr <- ccp_replace(sol$v0, sol$v1)
+
+p_V <- ggplot(data.frame(x = xs, V = sol$V), aes(x, V)) +
+  geom_line(color = "#d62728", linewidth = 1) + geom_point(size = 1) +
+  labs(title = "価値関数 V(x)", x = "走行距離の状態 x", y = "V(x)")
+
+p_P <- ggplot(data.frame(x = xs, P = Pr), aes(x, P)) +
+  geom_line(color = "#1f77b4", linewidth = 1) + geom_point(size = 1) +
+  labs(title = "交換確率 P(交換 | x)", x = "走行距離の状態 x", y = "P(交換|x)")
+
+p_V + p_P
+
+cat("P(交換|x) が単調増加:", all(diff(Pr) >= -1e-12), "\n")
+cat("P(交換|x) の例（x=0,5,10,15,19）:", round(Pr[c(1, 6, 11, 16, 20)], 4), "\n")
+```
+
+交換確率は $x=0$ ではほぼゼロ（$\approx 0.0003$）、$x=19$ では $\approx 0.78$ まで上がる。DP は「早すぎる交換は交換費の無駄、遅すぎる維持は維持費の膨張」というトレードオフを解いて、この滑らかな交換方針を導いた。
+
+## Rシミュ2：データを生成する
+
+推定に進む前に、この方針に従って動く「バス群」のパネルデータを作る。**200台のバス**を、それぞれ**100ヶ月**追跡する。各期、各バスは自分の走行距離状態を見て、交換確率 $P(\text{交換}\mid x)$ に従って交換するかを決め、状態が遷移していく。
+
+```{r}
+# パネルシミュレーション：n_bus 台 x n_month ヶ月
+simulate_panel <- function(n_bus, n_month, theta1, RC, burn = 50) {
+  sol <- solve_vfi(theta1, RC, tol = 1e-10)
+  Pr  <- ccp_replace(sol$v0, sol$v1)
+  total_T <- n_month + burn
+  X <- matrix(0L, n_bus, total_T)   # 走行距離状態（値 0..K-1 を格納）
+  A <- matrix(0L, n_bus, total_T)   # 行動（0=維持, 1=交換）
+  x <- sample(0:(K - 1), n_bus, replace = TRUE)   # 初期状態をランダムに
+  for (t in 1:total_T) {
+    u <- runif(n_bus)
+    a <- as.integer(u < Pr[x + 1])                # 状態 x の交換確率で判定
+    X[, t] <- x
+    A[, t] <- a
+    jump <- sample(0:2, n_bus, replace = TRUE, prob = p_trans)   # 距離の進み
+    x <- ifelse(a == 1L, pmin(0 + jump, K - 1), pmin(x + jump, K - 1))
+  }
+  # burn-in を捨てて定常に近い部分だけ返す
+  list(X = X[, (burn + 1):total_T], A = A[, (burn + 1):total_T])
+}
+
+n_bus <- 200; n_month <- 100
+panel <- simulate_panel(n_bus, n_month, theta1_true, RC_true)
+X <- panel$X; A <- panel$A
+
+cat("パネルのセル数:", length(X), "（", n_bus, "台 x", n_month, "ヶ月 ）\n")
+cat("全体の交換率:", round(mean(A), 4), "\n")
+cat("平均走行距離（全セル）:", round(mean(X), 3), "\n")
+```
+
+交換でリセットされる **replacement cycle（載せ替えサイクル）**を可視化しよう。数台ぶんの走行距離の軌跡を描くと、じわじわ距離が伸びては、交換でストンと0付近に戻る「のこぎり歯」のパターンが見える。
+
+```{r}
+#| fig-cap: "数台のバスの走行距離の軌跡。距離が伸びては、交換でリセットされる（のこぎり歯 = replacement cycle）。"
+show_bus <- c(1, 2, 3, 4)
+df_traj <- do.call(rbind, lapply(show_bus, function(b) {
+  data.frame(month = 1:n_month, mileage = X[b, ], bus = paste0("バス", b),
+             replace = A[b, ])
+}))
+ggplot(df_traj, aes(month, mileage)) +
+  geom_line(color = "grey50") +
+  geom_point(data = subset(df_traj, replace == 1), aes(month, mileage),
+             color = "#d62728", size = 1.6) +
+  facet_wrap(~ bus, ncol = 2) +
+  labs(title = "走行距離の軌跡と交換タイミング（赤点 = 交換した月）",
+       x = "月", y = "走行距離の状態 x")
+```
+
+赤い点（交換した月）が、走行距離の高いところで打たれ、その直後に距離が0付近へ落ちているのが分かる。これが Zurcher の判断記録に相当する「観測データ」だ。実データでは、我々はこの $(X, A)$ しか見えず、$\theta_1$ や $RC$ は知らない。それを推定するのが仕事だ。
+
+状態ごとの交換頻度が、モデルの交換確率とどれくらい一致するかも見ておこう（これが後の CCP 推定の入力になる）。
+
+```{r}
+#| fig-cap: "状態ごとの経験交換頻度（点）とモデルの交換確率（線）。よく一致している。"
+freq_by_state <- sapply(0:(K - 1), function(xv) {
+  mask <- (X == xv)
+  if (sum(mask) > 0) mean(A[mask]) else NA_real_
+})
+count_by_state <- sapply(0:(K - 1), function(xv) sum(X == xv))
+
+df_freq <- data.frame(x = xs, emp = freq_by_state, model = Pr, n = count_by_state)
+ggplot(df_freq, aes(x)) +
+  geom_line(aes(y = model), color = "#1f77b4", linewidth = 1) +
+  geom_point(aes(y = emp), color = "#d62728", size = 1.8) +
+  labs(title = "経験交換頻度（赤点）vs モデル交換確率（青線）",
+       x = "走行距離の状態 x", y = "P(交換 | x)")
+
+cat("状態ごとの観測数:", count_by_state, "\n")
+```
+
+高走行距離の状態（$x = 14$ 以降）はデータが薄く、経験頻度がガタつく。逆に $x=0$ は「交換直後の新品」なので観測数は多いが、交換はまず起きない（経験頻度がほぼ0）。この「薄い／潰れる」問題は、Hotz-Miller のところで丁寧に扱う。
+
+## 推定1：NFXP（Rust の方法）
+
+いよいよ推定だ。観測データ $(X, A)$ から、深層パラメータ $\theta = (\theta_1, RC)$ を最尤法で推定する。ここで Rust が使った**Nested Fixed Point algorithm（NFXP、入れ子固定点アルゴリズム）**を実装する。名前は仰々しいが、構造はシンプルな**二重ループ**だ。
+
+- **外側（outer loop）**：最適化アルゴリズムが $\theta = (\theta_1, RC)$ を提案する。
+- **内側（inner loop）**：提案された $\theta$ に対して、価値関数反復で DP を**解き切って**、各状態の choice-specific value $v(x,0), v(x,1)$ を得る。
+- その $v$ から logit 尤度を計算し、外側に返す。外側はこれを最大化する $\theta$ を探す。
+
+対数尤度は、各バス・各期について「実際にとった行動の確率の対数」を足し上げたものだ（第2回の logit 尤度と同じ形）：
+
+$$
+\ell(\theta) = \sum_{\text{bus } i} \sum_{\text{month } t}
+\Big[ a_{it} \log P(1 \mid x_{it}; \theta) + (1 - a_{it}) \log P(0 \mid x_{it}; \theta) \Big].
+$$
+
+キモは「$P(a \mid x; \theta)$ を計算するのに、内側で毎回 DP を解き切る」点だ。外側が $\theta$ を1回提案するたびに、内側で価値関数反復が丸ごと1回走る。**これが NFXP の計算的な重さの正体**である。
+
+```{r}
+# NFXP の負の対数尤度。theta = (theta1, RC)。内側で VFI を解き切る。
+neg_loglik_nfxp <- function(theta, X, A) {
+  theta1 <- theta[1]; RC <- theta[2]
+  if (theta1 <= 0 || RC <= 0) return(1e10)   # パラメータは正
+  sol <- solve_vfi(theta1, RC, tol = 1e-8, maxit = 1000)   # ← 内側で DP を解き切る
+  # 数値安定な log P：logaddexp(v0, v1)
+  m   <- pmax(sol$v0, sol$v1)
+  lae <- m + log(exp(sol$v0 - m) + exp(sol$v1 - m))   # log(exp v0 + exp v1)
+  logp1 <- sol$v1 - lae     # log P(交換|x)
+  logp0 <- sol$v0 - lae     # log P(維持|x)
+  xr <- as.vector(X) + 1    # 状態を 1-index に
+  ar <- as.vector(A)
+  ll <- sum(ifelse(ar == 1L, logp1[xr], logp0[xr]))
+  -ll
+}
+
+# 外側の最適化（Nelder-Mead）。実行時間を測る。
+t0 <- Sys.time()
+fit_nfxp <- optim(par = c(0.10, 5.0), fn = neg_loglik_nfxp,
+                  X = X, A = A, method = "Nelder-Mead",
+                  control = list(reltol = 1e-9, maxit = 2000),
+                  hessian = TRUE)
+t1 <- Sys.time()
+nfxp_time <- as.numeric(difftime(t1, t0, units = "secs"))
+
+theta_hat_nfxp <- fit_nfxp$par
+cat("NFXP 推定値 (theta1, RC):", round(theta_hat_nfxp, 4), "\n")
+cat("真値            (theta1, RC):", c(theta1_true, RC_true), "\n")
+cat("NFXP の実行時間:", round(nfxp_time, 2), "秒\n")
+```
+
+標準誤差は、第2回と同じく、最尤推定量の Hessian（の逆行列）から得る。`optim` に `hessian = TRUE` を渡すと、負の対数尤度の Hessian が返ってくるので、その逆行列が分散共分散行列になる。
+
+```{r}
+vcov_nfxp <- solve(fit_nfxp$hessian)
+se_nfxp   <- sqrt(diag(vcov_nfxp))
+
+recovery_nfxp <- data.frame(
+  parameter = c("theta1（維持費の傾き）", "RC（交換費）"),
+  truth     = c(theta1_true, RC_true),
+  estimate  = round(theta_hat_nfxp, 4),
+  se        = round(se_nfxp, 4),
+  ci_lower  = round(theta_hat_nfxp - 1.96 * se_nfxp, 4),
+  ci_upper  = round(theta_hat_nfxp + 1.96 * se_nfxp, 4)
 )
-ggplot(df_policy, aes(inventory, purchase, color = price_type, shape = price_type)) +
-  geom_line(linewidth = 0.9) +
-  geom_point(size = 2.5) +
-  scale_color_manual(values = c("通常価格" = "grey50", "セール価格" = "#d62728")) +
-  labs(title = "在庫DPの最適政策関数 a*(x)",
-       x = "現在の在庫水準 x", y = "最適購入量 a*(x)", color = NULL, shape = NULL) +
+kable(recovery_nfxp, caption = "NFXP：真値回収と標準誤差（真値は 95%CI 内）")
+```
+
+真値 $(\theta_1, RC) = (0.15, 8.0)$ が、いずれも95%信頼区間の中に回収された。動学モデルでも、DGP を書いてシミュレーションし、真値を回収できることを確認する——この「真値回収」の作法は、推定手法がどれだけ複雑になっても変わらない。
+
+::: {.callout-warning}
+## NFXP の計算的な重さを体感する
+
+上で実行時間を測ったのには意味がある。NFXP は「外側の1評価ごとに、内側で DP を解き切る」。今回は状態が $K=20$ と小さいので数秒で終わるが、**現実の問題では状態空間が爆発する**。状態が (走行距離 × ブランド × 在庫 × 競合価格 × ……) と多次元になると、価値関数反復1回だけで莫大な計算になり、それを最適化の反復のたびに繰り返すと、推定が何時間・何日もかかる。これが「**状態空間の呪い（curse of dimensionality）**」で、次の Hotz-Miller が生まれた最大の動機だ。
+:::
+
+## 推定2：選択確率を使うCCPアプローチ
+
+NFXP の重さは、突き詰めれば「**価値関数を毎回解いている**」ことに尽きる。Hotz and Miller (1993) の発想は、逆転の一手だ。
+
+> 価値関数を解かずに、**データの選択確率（conditional choice probability, CCP）から、価値の差を逆算する**。
+
+なぜそんなことができるのか。T1EV のもとでは、選択確率と価値の間に、**閉じた関係式**があるからだ。二値選択（維持 vs 交換）の場合、logit の反転から
+
+$$
+\log P(1 \mid x) - \log P(0 \mid x) = v(x, 1) - v(x, 0).
+$$
+
+「交換確率と維持確率の対数の差」が、そのまま「choice-specific value の差」に等しい。**データから CCP を頻度で推定できれば、左辺は観測できる。すると右辺の $v(x,1) - v(x,0)$ が、価値関数を解かずに手に入る。**
+
+だが、$v(x,1) - v(x,0)$ には将来項が残っている：
+
+$$
+v(x,1) - v(x,0) = \big[u(x,1) - u(x,0)\big] + \beta\Big(\mathbb{E}[V(x') \mid x, 1] - \mathbb{E}[V(x') \mid x, 0]\Big).
+$$
+
+将来価値 $V$ が残っているなら、結局 $V$ を解かないといけないのでは？——ここで、このモデルの交換行動に特有の性質を使う。
+
+### 交換は renewal action：finite dependence で将来項が消える
+
+思い出そう。**交換（$a=1$）すると、状態は現在の $x$ によらず $x=0$ にリセットされる**（$P_1$ の全行が同じだった）。これを **renewal action（更新行動）**と呼ぶ。renewal action があると、将来項が驚くほど簡単に打ち消せる。これを **finite dependence（有限依存）**という。
+
+具体的にこのモデルで導出しよう。Hotz-Miller の補題より、任意の行動 $a$ を使って価値を書き直せる。とくに**次期状態 $x'$ で「交換」を選んだ**ときの表現を使うと：
+
+$$
+V(x') = v(x', 1) + \gamma - \log P(1 \mid x').
+$$
+
+（logit の反転：$V(x) = v(x,a) + \gamma - \log P(a\mid x)$ が任意の $a$ で成り立つ。導出は下の callout。）
+
+ここで $v(x', 1) = u(x', 1) + \beta\, \mathbb{E}[V(x'') \mid x', 1]$。そして交換は $x'$ によらず $x=0$ にリセットするので、$\mathbb{E}[V(x'') \mid x', 1]$ は**$x'$ に依存しない定数**（$\bar{W}$ と呼ぶ）になる。したがって
+
+$$
+V(x') = \underbrace{-RC + \beta \bar{W} + \gamma}_{\text{$x'$ によらない定数}} - \log P(1 \mid x').
+$$
+
+これを $v(x,1) - v(x,0)$ の将来項に代入する。定数部分は、$\mathbb{E}[\cdot \mid x, 1]$ と $\mathbb{E}[\cdot \mid x, 0]$ のどちらでも「確率の和 = 1」なので、**差をとると綺麗に消える**。残るのは $-\log P(1\mid x')$ の項だけ：
+
+$$
+\mathbb{E}[V(x') \mid x, 1] - \mathbb{E}[V(x') \mid x, 0]
+= -\sum_{x'} \big[P_1(x'\mid x) - P_0(x'\mid x)\big] \log P(1 \mid x').
+$$
+
+$V$ が消えた！ 残ったのは、遷移確率（既知）と CCP（データから推定可能）だけ。これらを全部代入すると、$u(x,1) - u(x,0) = \theta_1 x - RC$ を使って、**線形回帰の形**になる：
+
+$$
+\underbrace{\log P(1\mid x) - \log P(0\mid x) + \beta \sum_{x'}\big[P_1 - P_0\big](x'\mid x)\,\log P(1\mid x')}_{=:\ y(x)\ \text{（データから計算できる）}}
+\;=\; \theta_1\, x - RC.
+$$
+
+左辺 $y(x)$ を、経験 CCP $\hat P(1\mid x)$ から状態ごとに計算し、それを $x$ に回帰する。**傾きが $\theta_1$、切片が $-RC$**。価値関数反復は一切登場しない。最適化すらいらない（ただの OLS だ）。
+
+::: {.callout-note collapse="true"}
+## 導出：Hotz-Miller の反転 $V(x) = v(x,a) + \gamma - \log P(a\mid x)$
+
+T1EV のもとで、$V(x) = \log\sum_{a'} e^{v(x,a')} + \gamma$（logsum）であり、$P(a\mid x) = e^{v(x,a)} / \sum_{a'} e^{v(x,a')}$（logit）だった。後者から $\log P(a\mid x) = v(x,a) - \log\sum_{a'} e^{v(x,a')}$、すなわち $\log\sum_{a'} e^{v(x,a')} = v(x,a) - \log P(a\mid x)$。これを logsum の式に代入すると
+
+$$
+V(x) = v(x,a) - \log P(a\mid x) + \gamma.
+$$
+
+任意の $a$ で成り立つ（左辺は $a$ によらないので、右辺の $a$ 依存が打ち消し合う）。これが Hotz-Miller の「CCP から価値を復元する」核心の恒等式だ。この式のおかげで、$V$ を「観測できる CCP」で書き換えられる。renewal action があると、書き換えた先の将来項がさらに定数化して消える——これが finite dependence の仕組みである。
+:::
+
+まず**恒等式が本当に成り立つか**を、真の CCP（DP を解いて得た $P(1\mid x)$）で確認しよう。左辺 $y(x)$ が、本当に $\theta_1 x - RC$ に一致すれば、導出が正しいことの決定的な証拠になる。
+
+```{r}
+# 真の CCP で finite-dependence 恒等式を検算する
+diffP <- P1 - P0                       # (K x K) 各行 x
+sol_true <- solve_vfi(theta1_true, RC_true, tol = 1e-12)   # 真値で DP を精密に解く
+P1c <- ccp_replace(sol_true$v0, sol_true$v1)               # 真の CCP P(交換|x)
+P0c <- 1 - P1c
+logP1 <- log(P1c); logP0 <- log(P0c)
+
+# y(x) = [logP1 - logP0] + beta * (P1 - P0) 行 x logP1
+y_true <- logP1 - logP0 + beta * as.vector(diffP %*% logP1)
+target <- theta1_true * xs - RC_true    # あるべき値
+
+cat("恒等式の最大誤差 max|y - (theta1*x - RC)|:", max(abs(y_true - target)), "\n")
+
+# y を (1, x) に回帰 → 傾き=theta1, 切片=-RC
+fit_check <- lm(y_true ~ xs)
+cat("検算：theta1 =", round(coef(fit_check)[2], 6),
+    " RC =", round(-coef(fit_check)[1], 6), "（真値 0.15, 8.0）\n")
+```
+
+恒等式は機械精度（$10^{-14}$ オーダー）で成立し、真値 $(\theta_1, RC) = (0.15, 8.0)$ をぴたりと復元した。導出は正しい。「価値関数を解かずに、CCP から深層パラメータへ」が、このモデルでは本当にただの線形回帰になる。
+
+### データの頻度 CCP で推定する
+
+次は実践だ。真の CCP は使えない（それは知りたい答えの一部）。代わりに、観測データから**頻度で CCP を推定**する：$\hat P(1\mid x) = (\text{状態 } x \text{ で交換した回数}) / (\text{状態 } x \text{ の観測回数})$。
+
+ここで前に見た問題が効く。$x=0$ では交換頻度がほぼ0で、$\log \hat P(1\mid x)$ が $-\infty$ に飛ぶ。高走行距離の状態は観測が薄く、頻度がガタつく。ここでは教育用に2つの安定化を施す：(1) $\hat P=(n_1+0.5)/(n+1)$ という**Jeffreys/add-half smoothing**を使う（Laplace/add-oneなら $(n_1+1)/(n+2)$）、(2) 観測数が十分ある状態だけをWLSに使う。閾値や平滑化は推定法の本質ではなく、実務では帯域・series/logitによる第一段階と感度分析が必要である。
+
+```{r}
+# 状態ごとの交換回数 n1 と観測回数 n
+n_x  <- sapply(0:(K - 1), function(xv) sum(X == xv))
+n1_x <- sapply(0:(K - 1), function(xv) sum(A[X == xv]))
+
+# Jeffreys/add-half 平滑化した CCP
+Psm  <- (n1_x + 0.5) / (n_x + 1.0)
+logP1h <- log(Psm); logP0h <- log(1 - Psm)
+
+# 将来項には全到達状態の logP1 が必要。未観測状態は最も近い観測状態で補完。
+logP1h_full <- logP1h
+observed_idx <- which(n_x > 0)
+if (length(observed_idx) == 0) stop("CCPを計算できる観測状態がない")
+for (idx in which(n_x == 0)) {
+  nearest <- observed_idx[which.min(abs(observed_idx - idx))]
+  logP1h_full[idx] <- logP1h[nearest]
+}
+
+# y(x) をデータの CCP で計算
+y_hat <- logP1h - logP0h + beta * as.vector(diffP %*% logP1h_full)
+
+# 観測数 >= 30 の状態だけ、観測数で重み付けして回帰（WLS）
+good <- n_x >= 30
+t0 <- Sys.time()
+fit_ccp <- lm(y_hat ~ xs, weights = n_x, subset = good)
+t1 <- Sys.time()
+ccp_time <- as.numeric(difftime(t1, t0, units = "secs"))
+
+theta1_ccp <- as.numeric(coef(fit_ccp)[2])
+RC_ccp     <- as.numeric(-coef(fit_ccp)[1])
+cat("CCP 推定値：theta1 =", round(theta1_ccp, 4), " RC =", round(RC_ccp, 4), "\n")
+cat("使った状態数:", sum(good), " / ", K, "\n")
+cat("CCP の実行時間:", signif(ccp_time, 3), "秒（回帰1本）\n")
+```
+
+CCP 推定は、$\theta_1 \approx 0.15$、$RC \approx 8$ 近傍を回収する（乱数の引かれ方で $\pm 0.5$ 程度は揺れる。ここが CCP の弱点＝ノイズで、後述する）。そして**実行時間は回帰1本、事実上ゼロ秒**だ。価値関数反復を一度も回していない。
+
+### NFXP と CCP を並べる
+
+2つの推定法を、推定値と計算時間で直接比べる。
+
+```{r}
+compare_tbl <- data.frame(
+  method   = c("NFXP (Rust)", "CCP (Hotz-Miller)"),
+  theta1   = round(c(theta_hat_nfxp[1], theta1_ccp), 4),
+  RC       = round(c(theta_hat_nfxp[2], RC_ccp), 4),
+  time_sec = signif(c(nfxp_time, ccp_time), 3),
+  DP_solve = c("毎評価で解き切る", "一度も解かない")
+)
+kable(compare_tbl, caption = "NFXP vs CCP：推定値と計算時間",
+      row.names = FALSE)
+
+# 速度比（ccp_time が測定精度以下でも安定するよう下限を置く）
+speed_ratio <- nfxp_time / max(ccp_time, 1e-4)
+cat("CCP は NFXP のおよそ", format(round(speed_ratio), big.mark = ","),
+    "分の1の時間で、近い答えを出した（回帰1本 vs DP を何十回も解き直す）。\n")
+```
+
+::: {.callout-important}
+## 推定値と計算時間を比較する
+
+- **NFXP**：外側の最適化 × 内側の価値関数反復。「$\theta$ を1回変えるたびに DP を丸ごと解き直す」ので重い。状態の数が多いほど、計算時間が長くなる。
+- **CCP**：データから CCP を頻度推定 → renewal action の finite dependence で将来項を消す → 線形回帰1本。**DP を一度も解かない**。この例では計算量を大きく減らせる。
+
+代償は第一段階でCCPを推定するノイズである。この単純な頻度CCP＋WLSは、正しく指定されたfull-solution MLEより一般に効率が低く、薄い状態で不安定になる。ただし「CCP法は必ずこの回帰」「必ず一定の効率順位」という意味ではない。最適な重み付けや反復擬似尤度で改善できる。実務ではCCPで当たりをつけ、NPLなどで更新する選択肢がある。
+:::
+
+::: {.callout-note collapse="true"}
+## CCP のノイズについて正直に
+
+上の1回の推定はたまたま真値に近かったが、頻度推定・平滑化・薄い状態の切り捨てにより有限標本のノイズとバイアスが出る。Hotz and Miller (1993) が示した要点は、条件の下でCCPを代入した構造パラメータ推定量が**一致性と漸近正規性**を持つことである。これはNFXP/MLEと同じ推定量・同じ漸近分散という意味ではない。本講義の簡便WLSのばらつきは、標本を繰り返して確認する。
+:::
+
+## 識別と反実仮想
+
+### 何が識別され、何が識別されないか
+
+動学モデルの識別には、静学にはない固有の難所がある。
+
+**割引因子 $\beta$ は、普通は識別が難しい。** 直感的には、$\beta$（将来をどれだけ重視するか）と flow utility の形（今日のコスト）が**もつれて**しまうからだ。「早めに交換する」という行動は、「交換費 $RC$ が安い」からかもしれないし、「$\beta$ が大きくて将来の維持費を強く恐れている」からかもしれない。この2つを、選択データだけから分離するのは一般に困難だ。そこで実務では、**$\beta$ を外から与えて固定する**（今回は $0.95$）のが標準的な慣習になっている。金利や意思決定の頻度から、$\beta$ を先験的に決めるわけだ。
+
+**効用の水準は正規化が要る。** 静学 logit で outside option の効用を0に置いたのと同じで、動学でも効用の絶対水準には意味がなく、差だけが識別される。ここでは維持の flow utility を $-\theta_1 x$、交換を $-RC$ と置くことで、水準を固定している。
+
+### 交換費に補助が出た場合を計算する
+
+維持費と交換費のパラメータ $(\theta_1,RC)$ が推定できたので、交換費に補助が出る場合を計算しよう。第4回の合併分析と同じく、何を変えて何を固定するかを先に決める。ここでは補助によって意思決定者が負担する交換費だけが下がり、維持費の係数や走行距離の遷移は変わらないと仮定する。
+
+問い：**もし政府（あるいは本社）が、エンジン交換費 $RC$ を20%補助したら、交換頻度と平均走行距離はどう変わるか。**
+
+これは観測データには無い状況（$RC$ を人為的に下げた世界）だ。このモデルでは、補助が費用だけを変え、$\theta_1$ や遷移は変えないと仮定する。その仮定のもとで $RC$ を $0.8 \times RC$ に置き換えて **DP を解き直し**、新しい交換方針のもとでの長期的な状態分布を計算する。
+
+長期的な交換頻度・平均走行距離は、新しい交換方針が誘導するマルコフ連鎖の**定常分布（ergodic distribution）**から計算する。定常分布 $d$ は、状態遷移行列 $M$（方針込み）に対して $d = d\,M$ を満たすベクトルだ。
+
+```{r}
+# 方針（交換確率 Pr）が誘導する状態遷移行列 M と、その定常分布
+policy_transition <- function(Pr) {
+  # 状態 x から：確率 Pr で交換（P1 の行）、1-Pr で維持（P0 の行）
+  (1 - Pr) * P0 + Pr * P1        # 各行を Pr[x], (1-Pr[x]) で重み付け（R のリサイクルに注意）
+}
+ergodic_dist <- function(M) {
+  # d M = d, sum d = 1 を解く（(M' - I) の零空間 + 正規化）
+  A <- rbind(t(M) - diag(K), rep(1, K))
+  b <- c(rep(0, K), 1)
+  d <- qr.solve(A, b)             # 最小二乗で解く
+  d / sum(d)
+}
+
+summarize_policy <- function(theta1, RC, label, bta = beta) {
+  s  <- solve_vfi(theta1, RC, tol = 1e-10, bta = bta)
+  Pr <- ccp_replace(s$v0, s$v1)
+  M  <- policy_transition(Pr)
+  d  <- ergodic_dist(M)
+  rep_rate <- sum(d * Pr)         # 長期交換率
+  mean_mi  <- sum(d * xs)         # 長期平均走行距離
+  cat(sprintf("  %s：長期交換率 = %.4f, 平均走行距離 = %.3f\n", label, rep_rate, mean_mi))
+  list(rep_rate = rep_rate, mean_mi = mean_mi, d = d, Pr = Pr)
+}
+
+cat("反実仮想：交換費 RC を 20% 補助（推定した動学モデルで解き直す）\n")
+base_cf <- summarize_policy(theta_hat_nfxp[1], theta_hat_nfxp[2], "補助前")
+sub_cf  <- summarize_policy(theta_hat_nfxp[1], theta_hat_nfxp[2] * 0.8, "20%補助後")
+
+cat(sprintf("  => 交換率:   %.4f -> %.4f  (%+.1f%%)\n",
+            base_cf$rep_rate, sub_cf$rep_rate,
+            (sub_cf$rep_rate / base_cf$rep_rate - 1) * 100))
+cat(sprintf("  => 平均走行距離: %.3f -> %.3f  (%+.1f%%)\n",
+            base_cf$mean_mi, sub_cf$mean_mi,
+            (sub_cf$mean_mi / base_cf$mean_mi - 1) * 100))
+```
+
+推定したモデルでは、交換費を20%補助すると、長期交換率は `r sprintf("%.1f", 100 * base_cf$rep_rate)`% から `r sprintf("%.1f", 100 * sub_cf$rep_rate)`% へ上昇し、平均走行距離の状態は `r sprintf("%.2f", base_cf$mean_mi)` から `r sprintf("%.2f", sub_cf$mean_mi)` へ低下する。交換が安くなると、より頻繁に、走行距離が短いうちにエンジンを載せ替えるようになる。補助前後の状態分布も比較しよう。
+
+```{r}
+#| fig-cap: "交換費 20% 補助の前後で、走行距離の定常分布がどう変わるか。補助後は低走行距離側に寄る。"
+df_cf <- rbind(
+  data.frame(x = xs, dens = base_cf$d, policy = "補助前"),
+  data.frame(x = xs, dens = sub_cf$d,  policy = "20%補助後")
+)
+ggplot(df_cf, aes(x, dens, fill = policy)) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.6) +
+  scale_fill_manual(values = c("補助前" = "grey55", "20%補助後" = "#1f77b4")) +
+  labs(title = "走行距離の定常分布：交換費補助の効果",
+       x = "走行距離の状態 x", y = "定常分布の確率", fill = NULL) +
   theme(legend.position = "top")
 ```
 
-::: {.callout-note collapse="true"}
-## 第9回の道具との対応関係
+### myopic（$\beta = 0$）で推定すると反実仮想を外す
 
-この在庫モデルは、第9回のRustモデル（バスのエンジン交換）と数学的には同じBellman方程式の構造をしている。対応関係は次の通り：状態 $x$（エンジンの累積走行距離 → 今日は在庫水準）、行動 $a$（交換する/しない → 今日は購入量、離散だが多値）、割引因子 $\beta$、価値関数 $V(x)$。違いは、Rustモデルでは行動固有のGumbelショックがあり、選択確率がロジット形（Emax = logsum）で求まったのに対し、今日のモデルでは価格と消費機会に不確実性があり、行動固有の効用ショックを置かないので、政策関数は決定論的（ある状態では確実にある購入量を選ぶ）になっている、という点だ。同じ道具箱の中の、少し違う使い方だと思ってほしい。
-:::
+ここで、動学を無視する危険を数値で見せる。もし分析者が「消費者は近視眼的（myopic）で、将来を一切見ない」と誤って仮定し、$\beta = 0$ でパラメータを推定したら、どうなるか。
 
-### 3.3 多数の消費者を集計する：スパイクとpost-promotion dip
-
-1人の消費者の政策関数が分かったので、これを多数の消費者に適用してシミュレーションし、週次の売上系列を作る。孤立したセールイベント（10週目だけセール）を挟んで、その前後の売上を見る。
+$\beta = 0$ だと、choice-specific value は将来項が消えて $v(x,0) = -\theta_1 x$、$v(x,1) = -RC$ になる。これはただの**静学 logit** だ。この静学モデルを、実は forward-looking な Zurcher が生成したデータに当てはめると、パラメータが歪む。
 
 ```{r}
-#| label: aggregate-simulation
-simulate_calendar <- function(N_hh, Tn, sale_bool, policy, seed = 1,
-                              burn_in = 120, burn_sale_prob = sale_prob) {
-  set.seed(seed)
-  x <- rep(0L, N_hh)
-  for (t in 1:burn_in) {
-    # 店舗の週次価格は全世帯に共通。世帯ごとに別価格を引かない。
-    is_sale <- runif(1) < burn_sale_prob
-    a <- if (is_sale) policy[2, x + 1] else policy[1, x + 1]
-    post <- x + a
-    q <- q_of_x(post)
-    occ <- runif(N_hh) < q
-    consumption <- as.integer(occ & post >= 1)
-    x <- post - consumption
-  }
-  units_sold <- numeric(Tn)
-  for (t in 1:Tn) {
-    on_sale <- sale_bool[t]
-    a <- if (on_sale) policy[2, x + 1] else policy[1, x + 1]
-    units_sold[t] <- sum(a)
-    post <- x + a
-    q <- q_of_x(post)
-    occ <- runif(N_hh) < q
-    consumption <- as.integer(occ & post >= 1)
-    x <- post - consumption
-  }
-  units_sold
+# 大きめの標本で myopic の系統的バイアスを見る（ノイズではなく偏りを見たい）
+panel_big <- simulate_panel(2000, 300, theta1_true, RC_true)
+Xb <- panel_big$X; Ab <- panel_big$A
+
+# myopic (beta=0) の logit MLE：v0=-theta1*x, v1=-RC を直接使う
+neg_loglik_myopic <- function(theta, X, A) {
+  theta1 <- theta[1]; RC <- theta[2]
+  if (theta1 <= 0 || RC <= 0) return(1e10)
+  v0 <- -theta1 * xs; v1 <- rep(-RC, K)
+  m  <- pmax(v0, v1)
+  lae <- m + log(exp(v0 - m) + exp(v1 - m))
+  logp1 <- v1 - lae; logp0 <- v0 - lae
+  xr <- as.vector(X) + 1; ar <- as.vector(A)
+  -sum(ifelse(ar == 1L, logp1[xr], logp0[xr]))
 }
+fit_myopic <- optim(c(0.10, 5.0), neg_loglik_myopic, X = Xb, A = Ab,
+                    method = "Nelder-Mead", control = list(reltol = 1e-9))
+# 参照：同じ大標本での動学（正しい）推定
+fit_dyn_big <- optim(c(0.10, 5.0), neg_loglik_nfxp, X = Xb, A = Ab,
+                     method = "Nelder-Mead", control = list(reltol = 1e-9))
 
-N_hh <- 10000
-sale_bool_event <- rep(FALSE, 25); sale_bool_event[10] <- TRUE
-units_event <- simulate_calendar(N_hh, 25, sale_bool_event, dp_sol$policy, seed = 42)
-
-baseline <- mean(units_event[6:9])
-df_event <- data.frame(week = 6:19, units = units_event[6:19]) %>%
-  mutate(pct_vs_baseline = (units / baseline - 1) * 100,
-         is_sale_week = week == 10)
-kable(df_event %>% select(-is_sale_week), digits = 1,
-      caption = "孤立したセールイベント（10週目）前後の週次販売数量")
-```
-
-```{r}
-#| fig-cap: "セールスパイクと直後のpost-promotion dip：買いだめがあると生じうる形"
-ggplot(df_event, aes(week, units)) +
-  geom_col(aes(fill = is_sale_week)) +
-  geom_hline(yintercept = baseline, linetype = "dashed", color = "grey40") +
-  scale_fill_manual(values = c("TRUE" = "#d62728", "FALSE" = "#1f77b4"), guide = "none") +
-  labs(title = "在庫モデルから生成された週次販売数量",
-       subtitle = "赤=セール週。セール後、数週間にわたり販売数量が沈む（post-promotion dip）",
-       x = "週", y = "販売数量（単位）")
-```
-
-セール週に販売数量が跳ね上がり（**スパイク**）、その直後の数週間、販売数量がベースラインを大きく下回る（**post-promotion dip**）様子が見えるはずだ。買いだめした消費者が、しばらく在庫を消費するだけで、新たに買いに来ないからである。dipは数週間かけて徐々にベースラインへ戻っていく。これは、小売のPOSデータを扱ったことがある人なら誰でも見たことのある形だ。
-
-::: {.callout-note}
-## ビジネスの現場で：セール直後の売上減をセールのせいだと責められた販促担当
-
-「先月の大型セールの直後、今月の売上が急に落ち込んでいる。セールの効果が『マイナス』だったのではないか」という指摘が経営会議で飛ぶことがある。post-promotion dipは買いだめによる需要の前倒しと**整合的**だが、それ自体はセール成功の証拠ではない。セールの成否を判断するには、スパイクだけでなくdipまで含む十分な観測窓で、無施策の反実仮想に対する増分の累積販売数量・売上・粗利を比較する必要がある。
-:::
-
-### 3.4 短期弾力性 vs 長期弾力性
-
-ここが今日の後半の核心だ。価格変化は25%と大きいので、以下ではlog-log回帰係数と同じ尺度にするため、離散変化の弾力性を $\log(Q_1/Q_0)/\log(P_1/P_0)$ で定義する。**短期価格弾力性**は「今週だけ価格を変えたときの今週の数量対数変化」を価格対数変化で割る。**長期価格弾力性**は「恒久価格レジーム間の定常販売数量の対数変化」を同じ価格対数変化で割る。買いだめが強い財では、この2つは大きく乖離しうる。
-
-```{r}
-#| label: elasticity-comparison
-# 短期弾力性：1週間だけの不意打ち値下げが、その週の販売数量に与える影響
-units_sale10   <- simulate_calendar(N_hh, 25, sale_bool_event, dp_sol$policy, seed = 42)
-sale_bool_none <- rep(FALSE, 25)
-units_nosale   <- simulate_calendar(N_hh, 25, sale_bool_none, dp_sol$policy, seed = 42)
-log_price_change <- log(p_sale / p_regular)
-sr_log_q_change  <- log(units_sale10[10] / units_nosale[10])
-sr_elasticity    <- sr_log_q_change / log_price_change
-
-# 長期弾力性：価格レジームごとにDPを解き直して定常状態を比較
-stationary_units <- function(always_sale, seed) {
-  Tprobe <- 60
-  sale_bool <- rep(always_sale, Tprobe)
-  cf_prob <- if (always_sale) 1 else 0
-  cf_dp <- solve_inventory_dp(sale_prob_arg = cf_prob)
-  u <- simulate_calendar(N_hh, Tprobe, sale_bool, cf_dp$policy,
-                         seed = seed, burn_in = 150,
-                         burn_sale_prob = cf_prob)
-  mean(tail(u, 15))
-}
-units_permanent_sale    <- stationary_units(TRUE,  seed = 99)
-units_permanent_regular <- stationary_units(FALSE, seed = 99)
-lr_log_q_change <- log(units_permanent_sale / units_permanent_regular)
-lr_elasticity   <- lr_log_q_change / log_price_change
-```
-
-ここで長期反実仮想の政策関数を解き直すのは本質的である。「毎期たまたまセールが続く」と考える消費者と、「今後も恒久的に安い」と知る消費者では期待継続価値が違う。次の表は、実行したコードから短期・長期の値を直接作る。
-
-```{r}
-#| label: elasticity-table
-#| echo: false
-elast_tbl <- data.frame(
-  measure = c("短期弾力性（1週間だけの不意打ち値下げ）",
-              "長期弾力性（レジーム別にDPを解き直した定常状態）"),
-  value = c(sr_elasticity, lr_elasticity)
+est_tbl <- data.frame(
+  model  = c("真値", "動学 (beta=0.95, 正しい)", "myopic (beta=0, 誤り)"),
+  theta1 = round(c(theta1_true, fit_dyn_big$par[1], fit_myopic$par[1]), 4),
+  RC     = round(c(RC_true,     fit_dyn_big$par[2], fit_myopic$par[2]), 4)
 )
-kable(elast_tbl, digits = 3, col.names = c("指標", "推定値"),
-      caption = "短期・長期弾力性（同じRコードで計算）")
+kable(est_tbl, caption = "同じデータを動学 vs myopic で推定：myopic は theta1 を大きく歪める",
+      row.names = FALSE)
 ```
+
+myopic モデルは、$\theta_1$ を真値の**3倍近く**に過大推定してしまう。理由はこうだ。データの交換確率が走行距離に対して立ち上がる勾配を、forward-looking モデルは「将来の維持費を恐れて早めに交換する」で一部説明する。だが myopic モデルには将来項が無いので、**同じ勾配を全部 flow utility の傾き $\theta_1$ に押し付ける**しかない。結果、$\theta_1$ が水増しされる。
+
+この歪んだパラメータで反実仮想を回すと、答えも外れる。myopic 分析者は、自分のモデル（$\beta=0$）で補助の効果を予測する。
 
 ```{r}
-df_elast_plot <- data.frame(
-  measure = factor(c("短期弾力性\n(真の反応)", "静学回帰\n(見かけの弾力性)", "長期弾力性\n(真の反応)"),
-                    levels = c("短期弾力性\n(真の反応)", "静学回帰\n(見かけの弾力性)", "長期弾力性\n(真の反応)")),
-  value = c(sr_elasticity, NA_real_, lr_elasticity)
+cat("反実仮想（RC 20%補助）の予測：正しい動学 vs myopic\n")
+# 正しい動学：真の theta を、正しい beta=0.95 の DP で解いて予測
+truth0 <- summarize_policy(theta1_true, RC_true,       "真実 補助前")
+truth1 <- summarize_policy(theta1_true, RC_true * 0.8, "真実 補助後")
+
+# myopic 分析者：歪んだ推定 theta を、自分のモデル（beta=0）で解いて予測
+myo0 <- summarize_policy(fit_myopic$par[1], fit_myopic$par[2],       "myopic 補助前", bta = 0)
+myo1 <- summarize_policy(fit_myopic$par[1], fit_myopic$par[2] * 0.8, "myopic 補助後", bta = 0)
+
+cf_compare <- data.frame(
+  analysis = c("正しい動学", "myopic (誤り)"),
+  rep_before = round(c(truth0$rep_rate, myo0$rep_rate), 4),
+  rep_after  = round(c(truth1$rep_rate, myo1$rep_rate), 4),
+  rep_change_pct = round(c((truth1$rep_rate / truth0$rep_rate - 1) * 100,
+                           (myo1$rep_rate / myo0$rep_rate - 1) * 100), 1)
 )
+kable(cf_compare, caption = "RC 20%補助の効果予測：myopic は交換率の増加を大きく過大評価",
+      row.names = FALSE)
 ```
 
-なぜこんなに違うのか。短期的には「セールに反応して買いだめする人の量」がそのまま数量の増加として観測される。しかし長期的には、恒久的に価格が安くても、**1人が1期に消費できる量には上限がある**（在庫を積み増しても、消費ペース自体はそれほど加速しない）。だから恒久的な値下げは、長期的な総消費量をそれほど押し上げない。買いだめが強い財ほど、この短期・長期の乖離は大きくなる。
+交換率の増加は、真の動学モデルでは`r sprintf("%.1f", cf_compare$rep_change_pct[1])`%、myopicモデルでは`r sprintf("%.1f", cf_compare$rep_change_pct[2])`%となった。同じ購買・交換履歴に当てはめても、将来価値を省いたモデルは、その影響を当期効用の係数に含めてしまう。その係数を使って補助の効果を計算すると、政策への反応まで変わる。これは、第4回で異質性や代替性の指定によって合併の予測が変わったことと、同じ種類の問題である。
 
-### 3.5 静学的な需要推定はどう間違えるか
+## 動学モデルで何が分かり、何を仮定しているか
 
-実務でよくあるのは、**週次の価格と販売数量のデータに、単純な対数-対数回帰をかけて「価格弾力性」を推定する**という分析だ。この静学推定は、セール週の「スパイク」を、恒久的な価格変化の効果であるかのように扱ってしまう。
+動学モデルを使うことで計算できる反実仮想が増える。その分、将来の予想や状態遷移についての仮定も必要になる。
 
-```{r}
-#| label: static-regression
-#| fig-cap: "短期弾力性・一時的セールの静学回帰・長期弾力性の比較"
-# 何度もセールが起きる長期カレンダーをシミュレーションし、静学的なlog-log回帰にかける
-Tlong <- 500
-sale_bool_long <- runif(Tlong) < sale_prob
-units_long <- simulate_calendar(N_hh, Tlong, sale_bool_long, dp_sol$policy, seed = 123, burn_in = 120)
-price_long <- ifelse(sale_bool_long, p_sale, p_regular)
+**利点：政策不変性が信頼できる範囲で反実仮想を構成できる。** flow utility のパラメータ $(\theta_1, RC)$ を意思決定者の「好み・技術」と解釈し、補助は $RC$ だけを変えて $\theta_1$ や遷移を変えない、と仮定する。この仮定が妥当なら、$RC$ を人為的に動かした世界を同じ $\theta_1$ のもとでシミュレートできる。政策不変性は「深層」と名付ければ自動的に保証される性質ではなく、制度知識と感度分析で吟味すべき識別・外挿仮定である。
 
-df_static <- data.frame(
-  log_units = log(pmax(units_long[-(1:10)], 0.5)),
-  log_price = log(price_long[-(1:10)])
-)
-fit_static <- lm(log_units ~ log_price, data = df_static)
-static_elasticity <- coef(fit_static)["log_price"]
+**状態の数と計算量。** 状態が多次元になると、価値関数反復の計算量が爆発する。NFXP はこれに真正面からぶつかる。CCP や、その発展（Aguirregabiria-Mira の擬似尤度、Arcidiacono-Ellickson の実践的手法）は、この計算負担を減らす方法である。
 
-df_elast_plot$value[2] <- static_elasticity
-ggplot(df_elast_plot, aes(measure, value, fill = measure)) +
-  geom_col(width = 0.55, show.legend = FALSE) +
-  geom_hline(yintercept = 0, color = "grey40") +
-  scale_fill_manual(values = c("#1f77b4", "#ff7f0e", "#2ca02c")) +
-  labs(title = "一時的セールの静学回帰と、恒久価格レジームは別の対象",
-       x = NULL, y = "価格弾力性")
-```
+**割引因子の識別。** 上で見た通り、割引因子は選択データだけからは識別しにくく、固定する慣習になっている。$\beta$ の値を変えると推定も反実仮想も動くので、感度分析が要る。
 
-この静学回帰の係数は、iidに起きる**一時的セール**と当週販売量の関係であり、恒久的価格変更への弾力性ではない。このDGPでは買いだめのため短期反応が長期反応より大きくなるが、その倍率はパラメータと反実仮想の定義に依存する。固定した「30〜40倍」を一般的事実として外挿してはいけない。
+**コスト3：モデル誤設定リスク。** 状態遷移や flow utility の形を間違えると、深層パラメータも反実仮想も歪む。myopic の例は「$\beta$ を間違えると壊れる」極端なケースだが、遷移確率や状態の離散化のミスも同様に効く。
 
 ::: {.callout-important}
-## 一時的なセールと恒久的な値下げを区別する
+## 実務指針：静学で足りる問いには静学を、状態を動かすなら動学を
 
-在庫を持てる財では、セール時の売上増に、将来買う分を先に買う行動が含まれる。今回の静学回帰は、その週の価格と販売量の関係を捉えている。その係数を恒久的な値下げへの反応と解釈すると、この例では長期の反応を過大評価する。価格をどれだけの期間変えるのか、消費者はその変更を予見するのかを決め、対応する反実仮想を計算する必要がある。
+- **今日の効用だけで説明できる選択**（今の価格・属性への反応、直近の代替パターン）なら、静学の logit/BLP（第2〜4回）で十分。速いし、識別も素直だ。
+- **今日の選択が将来の関連状態を動かし、意思決定者がそれを予見する問い**（在庫、契約残期間、走行距離、ポイント残高、耐久財の保有年数を変える政策）では、forward-looking を無視すると予測を外しうる。このDGPでmyopicの反実仮想が大きくずれた例を思い出してほしい。
+
+「動学が要るか」の判定は、**現在の選択が将来の状態と利得を動かし、意思決定者がそれを先読みするか**で決まる。棚の一回限りの値付けなら静学で足りることが多く、解約金の設計や買いだめ誘発のように将来行動が変わる問いでは動学を検討する。
+:::
+
+## 実証研究コーナー
+
+::: {.callout-tip}
+## 実証研究コーナー：Rust (1987) — Harold Zurcher とバスエンジン
+
+**問い**：マディソン市バス公社の整備責任者 Harold Zurcher は、どんな費用構造のもとで、いつエンジンを載せ替えるかを決めているのか。それを構造モデルとして復元できるか。
+
+**データ**：1970年代〜80年代前半のマディソン市バス公社の車両整備記録。各バスの累積走行距離とエンジン載せ替えを月次で追った、162台・15,406 bus-month observations。
+
+**識別戦略・モデル**：走行距離を状態、載せ替えを行動とし、Zurcher が「期待割引費用を最小化する」ように行動する動学的離散選択モデルを立てた。T1EV ショックで logit 構造を得て、NFXP（内側で価値関数反復、外側で最尤）で維持費・交換費のパラメータを推定した。
+
+**主要な発見**：走行距離が伸びるほど交換確率が上がる S 字の交換方針が、データとよく整合することを示した。推定された費用構造のもとで、「もし維持費や交換費が違ったら交換行動がどう変わるか」という反実仮想を計算してみせた。**構造推定の枠組みで、たった一人の意思決定者の内部パラメータを復元し、政策シミュレーションを可能にした**——これが動学的離散選択という分野の出発点になった。
+
+**この講義との関係**：原論文の推定方法を、ここではシミュレーションで生成したデータに適用した。費用の真値を知っているので、推定値がどの程度近いかを確認できる。
 :::
 
 ::: {.callout-tip}
-## 実証研究コーナー：Hendel and Nevo (2006) — 洗剤の在庫行動が需要推定を歪める
+## 実証研究コーナー：Hotz and Miller (1993) — CCP で価値関数を迂回する
 
-**問い**：洗濯用洗剤のように長期保存できる日用品では、消費者の在庫保有行動を無視した需要推定は、価格弾力性やセールの効果をどれだけ見誤るか。
+**問い**：動学的離散選択の推定で、毎回価値関数を解き切る（NFXP の）重さを避けられないか。選択確率から、価値関数を解かずにパラメータを推定できないか。
 
-**データ**：米国の洗濯用洗剤カテゴリの世帯パネルデータ（スキャンパネル）。世帯ごとの購買履歴、価格、プロモーションのタイミングを長期間追跡。
+**データ・設定**：理論的な貢献が中心だが、女性のライフサイクルにおける避妊・出産の選択など、動学的な意思決定への応用も示した。
 
-**識別戦略・モデル**：消費者が在庫を持ち、価格変動（セール）を見越して購入タイミングを最適化する動学的な需要モデルを構築・推定した。これは今日のRシミュ2の在庫モデルの、本格的な構造推定版に当たる。在庫を無視した静学モデルと、在庫を織り込んだ動学モデルの推定結果を比較した。
+**識別戦略・モデル**：本講義で導出した**Hotz-Miller の反転**——$V(x) = v(x,a) + \gamma - \log P(a\mid x)$——を確立した。条件付き選択確率（CCP）と価値関数の間に閉じた関係があることを使い、CCP を頻度で推定してから、それを価値の代理として推定に流し込む。これにより、価値関数反復を回さずにパラメータを推定できる（本講義の renewal action の例が、その最も鮮やかな特殊ケース）。
 
-**主要な発見**：**静学的な需要推定は、長期的な需要反応（恒久的な価格変化への反応）をかなり過大評価する**、という結論が得られた。在庫保有行動を無視すると、セールによる需要創出効果を過大に見積もり、価格弾力性の推定にも系統的なバイアスが生じる。
+**主要な発見**：真のCCPを非parametricな頻度推定量で置き換えた構造パラメータ推定量について、条件の下で一致性と漸近正規性を示した。計算負荷を大きく下げられるが、NFXPのfull-solution MLEと同じ漸近分散を持つと一般には言えない。今日の「回帰1本」は、renewal/finite-dependenceを加えた特に簡単な特殊例である。
 
-**なぜこの回と繋がるか**：今日のRシミュ2の在庫モデル・短期長期弾力性の比較は、この論文の考え方をレクチャースケールで再現したものである。実務でセールの効果検証を任された分析者が、静学的な回帰だけで「セールは効果があった」と結論づけることの危うさを、この論文は定量的に裏付けている。
+**この講義との関係**：データから選択確率を推定し、そこから価値の差を取り出す方法の根拠になる。NFXPとの比較では、計算量を減らせることに加え、最初に推定した選択確率の誤差が次の推定に伝わることも確認したい。
+
 :::
 
 ::: {.callout-tip}
-## 実証研究コーナー：Erdem, Imai and Keane (2003) — 価格の不確実性と買いだめの統合モデル
+## 実証研究コーナー：Gowrisankaran and Rysman (2012) — 耐久財の動学需要
 
-**問い**：消費者は将来の価格がどうなるか完全には分からない中で、ブランドと数量をどう選んでいるのか。価格への「期待」（今後セールが来そうか）を考慮すると、需要のダイナミクスはどう変わるか。
+**問い**：デジタルカメラ（カムコーダ）のような耐久財では、消費者は「今は高いから、値下がりを待とう」と**買い控える**。この forward-looking な購買延期を無視すると、需要弾力性や新製品の価値評価を誤る。動学需要をどう推定するか。
 
-**データ**：ケチャップカテゴリの家庭用スキャンパネルデータ。ブランド選択と購入数量の両方を同時に記録した詳細な購買履歴。
+**データ**：米国のデジタルカムコーダ市場、複数年の製品ごとの価格・スペック・販売数の集計データ。技術進歩で品質が上がり価格が下がっていく、典型的な耐久財市場。
 
-**識別戦略・モデル**：消費者が価格プロセス（今後の価格分布についての信念）をベイズ的に持ちながら、ブランド選択・購入数量・在庫保有を同時に最適化する、動学的な構造モデルを推定した。今日学んだ在庫モデルに、「将来価格の不確実性」という要素を明示的に組み込んだ、より精緻なバージョンである。
+**識別戦略・モデル**：random coefficient logit需要に動学を組み込んだ。消費者は「今買う」か「待つ」かを将来の価格低下・品質向上の期待を織り込んで選び、持続的な嗜好異質性と**時間を通じたrepeat purchase**も許す。買ったら永久に市場から退出する一回限りモデルではない。
 
-**主要な発見**：価格の不確実性を織り込んだモデルは、単純な在庫モデルよりも、観測される購買パターン（いつ買うか、どれだけ買うか）をよく説明できた。消費者は「今後セールが来そうにない」と予想するときほど、現在の価格で多めに購入する、という価格期待の効果が定量的に確認された。
+**主要な発見**：静学モデルは、耐久財の価格弾力性を系統的に誤る。動学を入れると、「値下がり期待による買い控え」が識別され、価格変化への反応がより現実的になった。新製品導入の便益評価も、動学を入れると変わる。
 
-**なぜこの回と繋がるか**：今日のモデルでは「セールが来る確率」を外生的な既知のパラメータとして扱ったが、現実の消費者はこの確率自体を経験から学習し、期待を形成している。この論文は、その期待形成まで含めた、より現実に近いモデルの姿を示している。
+**なぜこの回と繋がるか**：今日の道具（forward-looking な状態依存の選択）を、一人の意思決定者（Zurcher）から**市場全体の消費者**へ拡張した好例だ。第4回の BLP と今回の動学的離散選択モデルが合流する地点であり、次回（第11回）の買いだめ・state dependence への直接の橋渡しになる。
 :::
 
 ::: {.callout-tip}
-## 実証研究コーナー：Anderson and Simester (2004) — 効果は新規客と既存客で異なる
+## 実証研究コーナー：Aguirregabiria and Mira (2010) — 実務者のための地図
 
-**問い**：カタログ通販において、現在の値引きの深さは将来購買にどう影響するか。その効果は新規顧客と既存顧客で同じか。
+**問い**：動学的離散選択の推定法は、NFXP・CCP・擬似尤度・その拡張と数多くある。実務者はどれを、いつ使うべきか。全体像を整理できないか。
 
-**データ・アプローチ**：カタログ通販事業者と協力し、値引き幅を実験的に変化させたフィールド実験を実施。短期的な注文行動だけでなく、その後の長期的な購買パターンまで追跡した一連の研究。
+**データ・設定**：サーベイ論文であり、特定のデータではなく、分野全体の手法を体系化する。
 
-**識別戦略・モデル**：ランダム化比較試験（第7回で扱った施策の実験評価）を用いて、値引き幅の違いが顧客のその後の行動（リピート購買、値引きなしでの購入意欲）に与える因果効果を測定した。
+**識別戦略・モデル**：単一エージェントの動学（今日の Rust）から、複数エージェントの動学ゲーム（企業の参入退出・投資競争）まで、推定法を統一的に整理する。NFXP、Hotz-Miller の CCP、Aguirregabiria-Mira 自身の **NPL（nested pseudo-likelihood、擬似尤度を反復して効率を上げる）**、Bajari-Benkard-Levin などを、計算コストと統計的性質の軸で位置づける。
 
-**主要な発見**：深い値引きは、**初回購入者では将来購買を増やした一方、既存顧客では将来購買を減らした**。論文はforward buying、selection、customer learning、deal sensitivityなど複数の長期経路を示す。したがって「深い値引きは全顧客のブランド評価を一様に毀損する」という結果ではない。短期指標は既存顧客への総効果を過大評価する一方、初回購入者への総効果を過小評価しうる。
+**主要な発見（この分野の指針として）**：full-solution MLE、2段階CCP、反復擬似尤度などを、計算負荷・第一段階誤差・統計効率の軸で整理する。単純な頻度CCPは速い反面ノイズを受けやすく、NPLはCCPを反復更新して改善を狙う。効率順位は仮定・重み付け・実装を明記して比較すべきである。
 
-**なぜこの回と繋がるか**：短期の販売増だけで政策を評価できない点は同じだが、長期効果は顧客状態によって異なる。新規・既存をまとめた平均だけでなく、事前に定めたセグメント別効果と追跡期間全体の購買を見る必要がある。
+**なぜこの回と繋がるか**：今日学んだ NFXP と CCP を、より広い手法群の中に位置づける「地図」だ。動学構造推定を実務で使うなら、まずこのサーベイ（と Arcidiacono-Ellickson 2011 の実践ガイド）で全体像を掴むとよい。第12回の dynamic pricing（企業側の動学）へ進む前の、見取り図でもある。
 :::
 
-## 4. 価格差別の入り口：状態を価格に使う
-
-### 4.1 Pigouの「次数」とVarianによる現代的整理
-
-1次・2次・3次という呼称はPigouに由来し、Varian (1989) は価格差別を現代の産業組織論として整理した。**1次価格差別**は各取引の留保価格まで個別に課金する完全価格差別、**2次価格差別**は数量・品質などのメニューから消費者が自己選択する方式、**3次価格差別**は観測可能なグループごとに異なる価格を設定する方式である。
-
-### 4.2 履歴に基づく価格差別：最も単純な動学的価格戦略
-
-今日の文脈で重要なのが、**購買履歴という「状態」に基づいて価格を変えるbehavior-based pricing**だ。履歴で粗いグループを作れば3次価格差別に近く、個人別の予測WTPへ細かく合わせればpersonalized pricing（1次価格差別への近似）に近い。新規顧客向け初月無料や休眠顧客向けクーポンを、すべて機械的に「3次価格差別」と呼ぶのは避けよう。
-
-本物のスイッチングコストが存在するなら（今日の前半で$\lambda>0$を確認できたなら）、**「まず補助金を払って獲得し、後で（スイッチングコストに守られて）回収する」**という経路が生まれる。ただし、正の$\lambda$は初回値引きを正当化するための十分条件ではない。採算は、値引きが生む**因果的な新規獲得増**、値引き・獲得費用、将来の限界利益、もともとの継続率と顧客異質性、離脱、競合反応を合わせた増分NPVで判断する。逆に、$\lambda$が小さくても学習や広告など別の継続経路があれば便益は残り得る。したがって$\lambda$の識別は重要な入力の1つだが、価格戦略の合理性を単独では決めない。
+## ビジネスの現場で
 
 ::: {.callout-note}
-## ビジネスの現場で：Amazonの価格実験騒動という逸話
+## ビジネスの現場で：設備保全・車両リプレースの意思決定支援
 
-2000年頃、あるオンライン小売企業が、閲覧履歴や過去の購買パターンに基づいて同一商品に異なる価格を提示していたことが発覚し、消費者から強い反発を受けたという逸話が広く語られている（詳細な経緯には諸説あり、ここでは「起こりうるリスク」の例として紹介する）。履歴に基づく価格差別は、企業にとっては合理的な収益最大化の手段でも、消費者から見れば「同じ商品なのに人によって値段が違う」という不公平感・不信感につながりやすい。動学的価格戦略を設計する際は、統計的・経済学的な最適性だけでなく、この種の炎上リスクや公平性の観点も同時に考慮する必要がある。
+Rust のバス問題は、比喩ではなく**そのまま現代の設備保全（predictive maintenance）**だ。工場の生産設備、航空機のエンジン、鉄道車両、社用車のフリート——「今リプレース／オーバーホールするか、あと1年使い倒すか」は、まさに走行距離（や稼働時間・故障履歴）を状態とする動学的離散選択である。IoT センサーで稼働データが取れる今、各設備の「状態」をリアルタイムに把握し、推定した維持費・交換費のもとで最適な載せ替えタイミングを提案するシステムが実際に動いている。「補助金や税制で設備更新を促したら、更新頻度がどう変わるか」という政策評価も、今日の反実仮想そのものだ。
 :::
 
 ::: {.callout-note}
-## ビジネスの現場で：EDLPかHi-Loか、買いだめの視点から見る小売の大論争
+## ビジネスの現場で：解約金のあるサブスク解約と、ポイント有効期限の設計
 
-小売業界には、**EDLP（Every Day Low Price：毎日安売り）**と**Hi-Lo（通常は高め、時々大幅値下げ）**という2つの価格戦略の大論争がある。今日学んだ買いだめの視点はこの論争に直接関わる。Hi-Lo戦略はセールのたびに買いだめを誘発し、post-promotion dipを生む。もし顧客が価格の変動パターンを学習してしまえば、「安くなるまで待つ」という行動が定着し、通常価格での購買が先細りになる恐れがある。一方EDLPは、こうした買いだめのタイミングゲームを排除できるが、セールによる一時的な話題性・トラフィック増加の効果は失う。どちらが有利かは、カテゴリの買いだめのしやすさ（保存性、パントリーの大きさ）に依存する、というのが今日の道具立てから見える整理である。
-:::
+「解約金があるサブスクの解約」は、典型的な forward-looking の意思決定だ。今解約すると違約金を払うが、契約を続ければ毎月の料金がかかる。合理的な顧客は「あと何ヶ月で無料期間・割引期間が終わるか」という**契約残期間という状態**を見て、今解約するか待つかを決める。だから「解約金を値上げしたら解約率がどう変わるか」という反実仮想には、動学が要る。静学モデルは「今月の効用」しか見ないので、契約残期間に応じた駆け込み解約・解約延期を捉えられず、政策効果を誤る。
 
-## 5. 反実仮想の例：動学モデルの上で政策を比較する
-
-今日学んだツールの実践的な価値は、**推定したモデルの上で、実行していない政策を計算できる**ことにある。重い構造推定はせず、真のモデル（パラメータが分かっている前提）の上で、政策比較の考え方だけ簡単に見ておく。
-
-**セール頻度を月1回から月2回にしたら？** 買いだめが強い財では、セール頻度を上げても、消費者の在庫上限に制約されて総消費量はほとんど増えない。むしろ、通常価格で売れていたはずの需要まで安値で捌いてしまうため、収益・利益は悪化しやすい。
-
-```{r}
-#| label: counterfactual-double-frequency
-# セール確率が変われば期待継続価値が変わるので、各レジームでDPを解き直す
-simulate_random_calendar <- function(N_hh, Tn, sale_prob_arg, policy,
-                                     seed = 1, unit_cost = 0.35, burn_in = 200) {
-  set.seed(seed)
-  x <- rep(0L, N_hh)
-  for (t in 1:burn_in) {
-    on_sale <- runif(1) < sale_prob_arg
-    a <- if (on_sale) policy[2, x + 1] else policy[1, x + 1]
-    post <- x + a
-    occ <- runif(N_hh) < q_of_x(post)
-    x <- post - as.integer(occ & post >= 1)
-  }
-  units <- revenue <- profit <- numeric(Tn)
-  for (t in 1:Tn) {
-    on_sale <- runif(1) < sale_prob_arg
-    price_t <- if (on_sale) p_sale else p_regular
-    a <- if (on_sale) policy[2, x + 1] else policy[1, x + 1]
-    units[t] <- sum(a)
-    revenue[t] <- price_t * units[t]
-    profit[t] <- (price_t - unit_cost) * units[t]
-    post <- x + a
-    occ <- runif(N_hh) < q_of_x(post)
-    x <- post - as.integer(occ & post >= 1)
-  }
-  c(units = mean(units), revenue = mean(revenue), profit = mean(profit))
-}
-
-sale_prob_double <- 1/4
-dp_base <- solve_inventory_dp(sale_prob_arg = sale_prob)
-dp_double <- solve_inventory_dp(sale_prob_arg = sale_prob_double)
-metric_base <- simulate_random_calendar(5000, 1000, sale_prob, dp_base$policy, seed = 1414)
-metric_double <- simulate_random_calendar(5000, 1000, sale_prob_double, dp_double$policy, seed = 1414)
-
-df_double_freq <- data.frame(
-  metric = factor(c("総販売数量", "収益", "利益"),
-                  levels = c("総販売数量", "収益", "利益")),
-  pct_change = 100 * (metric_double / metric_base - 1)
-)
-kable(df_double_freq, digits = 2,
-      col.names = c("指標", "セール確率1/8→1/4の変化率（%）"))
-```
-
-この数値はモデルの較正に依存する。重要なのは符号を先に決めつけることではなく、**新しいセール確率のもとで消費者の政策関数を解き直し**、販売数量だけでなく粗利益まで比べることだ。
-
-```{r}
-#| fig-cap: "セール頻度2倍の反実仮想：DPをレジームごとに解き直した結果"
-ggplot(df_double_freq, aes(metric, pct_change, fill = pct_change > 0)) +
-  geom_col(width = 0.5, show.legend = FALSE) +
-  geom_hline(yintercept = 0, color = "grey40") +
-  scale_fill_manual(values = c("TRUE" = "#2ca02c", "FALSE" = "#d62728")) +
-  labs(title = "セール頻度を月1回から月2回に倍増した場合の変化（%）",
-       x = NULL, y = "変化率（%）")
-```
-
-**初回割引を廃止したら？** これは1.6節の$\lambda$の推定値だけでなく、値引きによる因果的な獲得増、値引き・獲得費用、将来マージン、ベースライン継続率と顧客異質性、離脱、競合反応にも依存する。本物の正の状態依存があれば初回購入が後続購買へ波及する経路が生まれるが、$\lambda=0$ならこの経路はない。ただし、学習・広告など別の因果経路はあり得るので、「$\lambda=0$なら現実の波及効果は必ずゼロ」とまでは言えない。
-
-::: {.callout-important}
-## 初回割引は、状態依存を含む増分NPVで評価する
-
-「初回割引で獲得した顧客が、その後も居着いてくれるか」を考えるうえで、$\lambda$（状態依存）は重要なパラメータである。$\lambda$を過大評価すると、後続購買の増分を水増ししてLTVを楽観視しやすい。しかし投資判断は$\lambda$だけでは決まらない。値引きによる因果的な獲得増、値引き・獲得費用、将来マージン、ベースラインの継続率と顧客異質性、離脱、競合反応を同じ反実仮想の増分NPVに入れる必要がある。今日の識別問題は、その計算に必要な重要な入力を正しく測る問題である。
+**ポイント有効期限の設計**も同じ構造だ。顧客は「ポイント残高」と「失効までの期間」という状態を見て、失効前に駆け込みで使う。有効期限の変更が購入のタイミングや将来のポイント利用を変えるなら、その経路を含むモデルが必要になる。期限の前後だけを比較する分析で、どの反実仮想まで答えられるかを考えてみよう。
 :::
 
 ## まとめ
@@ -907,42 +848,35 @@ ggplot(df_double_freq, aes(metric, pct_change, fill = pct_change > 0)) +
 ::: {.callout-important}
 ## この回のポイント
 
-- 「同じブランドを買い続ける」という持続性は、本物の**状態依存**（$\lambda$）と**個人異質性**（$\mu_i$）のどちらからも生まれる。購買率と1期リピート率が似ているだけでは区別できないが、それだけで厳密な観察的同値を示したことにはならない。
-- naiveなpooled logitは、異質性しかない世界でも大きな**見せかけの状態依存**を検出する。動学logitの個人ダミーMLEにはincidental parametersと初期条件の問題がある。Wooldridge型CREでは、初期選択・外生変数履歴で条件付き平均をモデル化したうえで、**残差ランダム効果を個人尤度の中で積分する**。
-- 精緻な構造推定を行うと、state dependenceは「存在するが、素朴な推定より小さい」という整理になる（Dubé, Hitsch and Rossi 2010）。ロックイン効果の過大評価は、顧客獲得投資の過大な正当化につながる。
-- 学習（Erdem-Keane）、参照価格、スイッチングコスト、在庫は、すべて「状態変数を何に取るか」という同じ枠組みのバリエーションである。
-- 在庫を持てる財では、セールは**将来需要の前借り**という側面を持つ（post-promotion dip）。一時的セールの静学回帰を、恒久価格レジームの効果として読むと対象を取り違える。倍率は較正依存である。
-- 短期弾力性と長期弾力性の乖離は買いだめを示唆するが、それだけで買いだめを識別はできない。
-- 履歴ベース価格はbehavior-based pricingであり、設計によって3次価格差別にもpersonalized pricingにも近づく。「先に補助、後で回収」の採算は、状態依存だけでなく将来マージン・離脱・競争にも依存する。
+- **動学的離散選択**は「今日の行動が明日の状態を変え、その状態が将来の効用を左右する」forward-looking な意思決定を扱う。部品は、状態 $x$・行動 $a$・状態遷移 $P(x'\mid x,a)$・choice-specific value $v(x,a)$・価値関数 $V(x)$・Bellman 方程式。
+- **静学logitとの関係**：T1EV のもとで、Emax は logsum、選択確率は logit。静学で $\delta$ が座っていた場所に、将来価値込みの $v(x,a)$ が座るだけ。$V(x) = \log\sum_a e^{v(x,a)} + \gamma$。
+- **価値関数反復**は $\beta$ を縮小係数とする縮小写像（第4回 BLP contraction と同じ数学）。幾何収束する。走行距離が伸びるほど交換確率が上がる S 字が、DP の解として出る。
+- **NFXP**（Rust）：外側でパラメータを最適化し、内側で価値関数を解く最尤法である。状態空間が大きくなると、繰り返し価値関数を解く計算負担が増える。
+- **CCP**（Hotz-Miller）：$V(x) = v(x,a) + \gamma - \log P(a\mid x)$ を使い、選択確率から価値を表す。今回の交換モデルでは、交換後の状態が元の走行距離に依存しない性質を利用して線形回帰に帰着した。計算を短縮できる一方、最初に推定した選択確率の誤差にも注意が要る。
+- **反実仮想**：交換費を20%下げ、価値関数と選択確率を解き直した。将来価値を無視して推定すると、当期効用の係数も補助への反応も変わる。現在の行動が将来の状態を変え、意思決定者がそれを予見する場合には、その仕組みをモデルに入れる必要がある。
 :::
 
 ## 宿題
 
-- ブラウザ実験室（[playground10.html](playground10.html)）で、今回のシミュレーションの数値を自分でいじって遊んでみよう。インストール不要、ブラウザだけでRが動く（初回ロードのみ30秒〜1分かかる）。
-1. ChatGPT（または他の対話型AI）に「state dependenceと個人の異質性はどう見分ければいいか」と聞き、pooled controlsと、残差ランダム効果を積分するCREを区別しているか確認しよう。
-2. 本文のCREコードで、DGP (b)の$\sigma_\mu$を0.8や1.8、求積点数を8や16に変え、$\hat\lambda$と$\hat\sigma_r$の感度を確認せよ。
-3. 在庫モデルのコードで、`c_hold`（保有コスト）を大きくすると、買いだめの強さ（セール時の購入量）はどう変わるか。政策関数`dp_sol$policy[2,]`を書き換えて確認せよ。
-4. 身の回りで「初回割引・お試しキャンペーン」を提供しているサービスを1つ挙げ、状態依存に加えて、その値引きの増分NPVを評価するにはどんな獲得効果・費用・将来マージン・離脱・競争の情報が必要かを考えてみよ。
-5. coding課題は`assignment10.qmd`を参照。ブランド選択パネルのDGPを作り、naive推定・CRE・placebo実験・在庫DGPの反実仮想を確認する。
+[ブラウザ実験室](playground10.html)で、今回のシミュレーションの数値を自分でいじって遊んでみよう。インストール不要、ブラウザだけでRが動く（初回ロードのみ30秒〜1分かかる）。
+
+1. **状態空間の呪いを体感する**。本文のコードで `K <- 20` を `K <- 100` に変えて価値関数反復を実行し、収束の反復数と実行時間がどう変わるか観察せよ。さらに NFXP を回すと、CCP との速度差がどう開くか。
+2. **CCP のノイズを見る**。本文の CCP 推定を、`set.seed` を変えて（あるいは `simulate_panel` を何度も呼んで）5回ほど繰り返し、推定値 $(\theta_1, RC)$ がどれくらいばらつくかを見よ。NFXP のばらつきと比べて、どちらが安定しているか。
+3. ChatGPT に「動学的離散選択モデルで割引因子 $\beta$ が識別しにくいのはなぜか、直感的に説明して」と聞いてみて、本文の説明（$\beta$ と flow utility がもつれる）と突き合わせよ。
+4. **反実仮想を変えて遊ぶ**。本文の反実仮想を「交換費を20%**値上げ**」（$RC \times 1.2$）に変えて、交換率・平均走行距離がどう動くか見よ。補助のときと符号が逆になるはずだ。
+5. [課題10](assignment10.html)の<a href="assignment10.qmd" download>QMDファイル</a>をダウンロードしよう。$K=15$・$\beta=0.95$ 固定の縮小版 Rust モデルを自作し、NFXP と CCP を両方実装して比較し、交換費補助の反実仮想を動学と myopic で比べる。今日のすべてを自分の手で通す課題だ。
 
 ## 次回予告
 
-第11回では企業の価格設定を考える。消費者が将来の値下げを予想して待つなら、企業もその反応を見込んで価格を決める必要がある。まず2期間の例で、消費者の待機を無視した値付けがどう変わるかを確かめる。
+[第11回](../lec11/lecture11.html)では、購買履歴にもう一度戻る。第6回では、固定的な個人差が繰り返しの選択を生むと考えた。それに対して、過去に選んだ経験そのものが、次の選択を変えている可能性もある。この2つを区別しないと、一度クーポンで買ってもらった後の効果を見誤る。
 
-その後、企業自身が持つ在庫と販売期限を状態とするモデルを解く。今売る利益と、在庫を残して後で売る利益を比較する仕組みは、第9回のBellman方程式と共通している。個人の好みを推定し、施策を選び、その先の行動まで計算してきた流れを、企業の動学的な意思決定につなげよう。
+前半では固定的な異質性と状態依存を区別し、後半では在庫を状態とする買いだめモデルを解く。セールによる売上増のどこまでが購入時点の移動なのかを考えたうえで、第12回の企業の価格設定へ進む。
 
 ## 参考文献
 
-- Varian, H. R. (1989). "Price Discrimination." in *Handbook of Industrial Organization*, Vol. 1, 597–654.
-- Erdem, T., and Keane, M. P. (1996). "Decision-Making Under Uncertainty: Capturing Dynamic Brand Choice Processes in Turbulent Consumer Goods Markets." *Marketing Science*, 15(1), 1–20.
-- Erdem, T., Imai, S., and Keane, M. P. (2003). "Brand and Quantity Choice Dynamics Under Price Uncertainty." *Quantitative Marketing and Economics*, 1(1), 5–64.
-- Hendel, I., and Nevo, A. (2006). "Measuring the Implications of Sales and Consumer Inventory Behavior." *Econometrica*, 74(6), 1637–1673.
-- Dubé, J.-P., Hitsch, G. J., and Rossi, P. E. (2010). "State Dependence and Alternative Explanations for Consumer Inertia." *RAND Journal of Economics*, 41(3), 417–445.
-- Ching, A. T., Erdem, T., and Keane, M. P. (2013). "Learning Models: An Assessment of Progress, Challenges, and New Developments." *Marketing Science*, 32(6), 913–938.
-- Guadagni, P. M., and Little, J. D. C. (1983). "A Logit Model of Brand Choice Calibrated on Scanner Data." *Marketing Science*, 2(3), 203–238.
-- Anderson, E. T., and Simester, D. I. (2004). "Long-Run Effects of Promotion Depth on New Versus Established Customers: Three Field Studies." *Marketing Science*, 23(1), 4–20. https://doi.org/10.1287/mksc.1030.0040
-- Heckman, J. J. (1981). "The Incidental Parameters Problem and the Problem of Initial Conditions in Estimating a Discrete Time-Discrete Data Stochastic Process." in *Structural Analysis of Discrete Data with Econometric Applications*.
-- Wooldridge, J. M. (2005). "Simple Solutions to the Initial Conditions Problem in Dynamic, Nonlinear Panel Data Models with Unobserved Heterogeneity." *Journal of Applied Econometrics*, 20(1), 39–54.
-- Neyman, J., and Scott, E. L. (1948). "Consistent Estimates Based on Partially Consistent Observations." *Econometrica*, 16(1), 1–32.
-- Rust, J. (1987). "Optimal Replacement of GMC Bus Engines: An Empirical Model of Harold Zurcher." *Econometrica*, 55(5), 999–1033.
+- Rust, John (1987). "Optimal Replacement of GMC Bus Engines: An Empirical Model of Harold Zurcher." *Econometrica*, 55(5), 999–1033.
+- Hotz, V. Joseph, and Robert A. Miller (1993). "Conditional Choice Probabilities and the Estimation of Dynamic Models." *Review of Economic Studies*, 60(3), 497–529. https://doi.org/10.2307/2298122
+- Aguirregabiria, Victor, and Pedro Mira (2010). "Dynamic Discrete Choice Structural Models: A Survey." *Journal of Econometrics*, 156(1), 38–67.
+- Arcidiacono, Peter, and Paul B. Ellickson (2011). "Practical Methods for Estimation of Dynamic Discrete Choice Models." *Annual Review of Economics*, 3, 363–394.
+- Gowrisankaran, Gautam, and Marc Rysman (2012). "Dynamics of Consumer Demand for New Durable Goods." *Journal of Political Economy*, 120(6), 1173–1219. https://doi.org/10.1086/669540
 - 上武康亮・遠山祐太・若森直樹・渡辺安虎『実証ビジネス・エコノミクス』日本評論社。
